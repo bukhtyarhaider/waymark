@@ -72,12 +72,18 @@ class ReplayChecks(unittest.TestCase):
     def setUpClass(cls):
         # Load the real controller without input hooks or a desktop dependency.
         cls.temp = tempfile.TemporaryDirectory()
-        cls.modules = dict(sys.modules)
         fake = types.ModuleType('pynput')
         fake.mouse = types.SimpleNamespace(Button=Enum('Button', 'left right middle'))
         fake.keyboard = types.SimpleNamespace(Key=types.SimpleNamespace(ctrl='ctrl', esc='esc'),
                                              Listener=Mock(), KeyCode=Mock())
-        cls.patches = [patch.dict(sys.modules, {'pynput': fake}),
+        # Controller tests exercise input/state logic without importing native Tk.
+        # GitHub's macOS Python may omit _tkinter; native UI is checked by the Windows EXE.
+        tk_stub = types.ModuleType('tkinter')
+        tk_stub.Tk = object
+        tk_stub.filedialog = Mock()
+        tk_stub.messagebox = Mock()
+        tk_stub.simpledialog = Mock()
+        cls.patches = [patch.dict(sys.modules, {'pynput': fake, 'tkinter': tk_stub}),
                        patch.dict('os.environ', {'LOCALAPPDATA': cls.temp.name}),
                        patch.object(sys, 'path', [str(Path('windows').resolve())] + sys.path)]
         for item in cls.patches:

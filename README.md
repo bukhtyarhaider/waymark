@@ -31,7 +31,7 @@ The Windows kit contains the build files. The EXE is compiled on Windows. On Win
 
 ### Build both native apps with GitHub Actions
 
-Once [the workflow](.github/workflows/desktop.yml) is on your repository's default branch, pushes to `main`, `v*` tags, or manual runs (**Actions → Build Waymark → Run workflow**) build both **Waymark-macOS** and **Waymark-Windows** on separate Mac and Windows runners and automatically publish or update the `v<VERSION>` GitHub Release with `Waymark-<version>-macOS-<arch>.zip` and `Waymark-<version>-Windows.exe` attached. Pull request runs only verify checks and upload workflow artifacts.
+Once [the workflow](.github/workflows/desktop.yml) is on your repository's default branch, pushes to `main` or manual runs from `main` (**Actions → Build Waymark → Run workflow**) build both **Waymark-macOS** and **Waymark-Windows** on separate Mac and Windows runners and automatically publish or update the `v<VERSION>` GitHub Release with `Waymark-<version>-macOS-<arch>.zip` and `Waymark-<version>-Windows.exe` attached. Pull request runs and manual runs from other branches only verify checks and upload workflow artifacts. Tag pushes do not trigger this workflow.
 
 ## Versions
 
