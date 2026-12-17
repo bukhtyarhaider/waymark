@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from windows.workflows import ProfileStore, landing, validate_take
+from windows.workflows import ProfileStore, landing, validate_take, read_flow
 
 
 def take(steps=None):
@@ -114,6 +114,39 @@ class ReplayChecks(unittest.TestCase):
         app._sleep_interruptible = Mock(return_value=True)
         app._move_pointer = Mock(return_value=True)
         return app
+
+    def test_import_export_creates_new_profiles_and_keeps_current_on_failure(self):
+        app = self.app()
+        app.state['mode'] = 'idle'
+        app.root = Mock()
+        app.app_version = '1.2.0'
+        app.model = {}
+        app.take = take()
+        app.active_profile_name = 'Existing'
+        app.active_profile_id = 'existing-id'
+        app.on_clear_lines = Mock()
+        transfer = sys.modules['transfer']
+        with tempfile.TemporaryDirectory() as folder:
+            app.profiles = ProfileStore(Path(folder) / 'profiles')
+            app.take_path = str(Path(folder) / 'recent.json')
+            bad = Path(folder) / 'bad.json'
+            bad.write_text('{}')
+            original = app.take
+            with patch.object(transfer.filedialog, 'askopenfilename', return_value=str(bad)):
+                app.on_import_flow()
+            self.assertIs(app.take, original)
+            self.assertEqual(app.active_profile_id, 'existing-id')
+            with patch.object(transfer.filedialog, 'askopenfilename', return_value='tests/fixtures/windows-flow.json'):
+                first = app.on_import_flow()
+                second = app.on_import_flow()
+            self.assertNotEqual(first['id'], second['id'])
+            self.assertEqual(second['name'], 'Sample flow (2)')
+            self.assertEqual(len(app.profiles.list()[0]), 2)
+            self.assertEqual(app.state['mode'], 'idle')
+            exported = Path(folder) / 'export.waymark.json'
+            with patch.object(transfer.filedialog, 'asksaveasfilename', return_value=str(exported)):
+                app.on_export_flow(profile=first)
+            self.assertEqual(read_flow(exported), (first['name'], first['take'], first['model']))
 
     def test_record_keyboard_shortcuts_and_right_click(self):
         app = self.app()

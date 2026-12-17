@@ -15,6 +15,7 @@ from tkinter import filedialog, messagebox
 from motion import clamp, fit_model_from_take, generate_segment
 from workflows import ProfileStore, atomic_json, validate_take, landing, KEY_NAMES
 from library import LibraryMixin
+from transfer import TransferMixin
 from native import clipboard_sequence, foreground_window, is_own_window, activate
 
 if sys.platform == "win32":
@@ -42,6 +43,8 @@ os.makedirs(BASE_DIR, exist_ok=True)
 version_dir = os.path.dirname(__file__) if getattr(sys, "frozen", False) else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 with open(os.path.join(version_dir, "VERSION"), encoding="ascii") as version_file:
     VERSION = version_file.read().strip()
+with open(os.path.join(version_dir, "APP_INFO.json"), encoding="utf-8") as info_file:
+    APP_INFO = json.load(info_file)
 DEFAULT_TAKE_PATH = os.path.join(BASE_DIR, "waymark-take.json")
 DEFAULT_PROFILE_PATH = os.path.join(BASE_DIR, "waymark-profile.json")
 DEFAULT_MODEL = {
@@ -146,8 +149,10 @@ class ScreenOverlay:
         c.create_rectangle(*card, fill=CHROMA_KEY, outline="")
 
 
-class WaymarkFloatingApp(LibraryMixin):
+class WaymarkFloatingApp(LibraryMixin, TransferMixin):
     def __init__(self):
+        self.app_version = VERSION
+        self.app_info = dict(APP_INFO)
         self.root = tk.Tk()
         self.root.title(f"Waymark {VERSION}")
         self.root.resizable(False, False)
@@ -303,6 +308,8 @@ class WaymarkFloatingApp(LibraryMixin):
         self._make_btn(top, "×", self.on_close, bg="#111827", fg="#9CA3AF", padx=5, pady=1).pack(side="right")
         self._make_btn(top, "–", self.toggle_collapse, bg="#111827", fg="#9CA3AF", padx=5, pady=1).pack(side="right")
 
+        self._make_btn(top, "About", self.on_about, bg="#111827", fg="#9CA3AF", padx=5, pady=1).pack(side="right")
+
         self.sub_lbl = tk.Label(self.card, text="", bg="#111827", fg="#9CA3AF", font=("TkDefaultFont", 8), anchor="w")
         self.sub_lbl.pack(fill="x", pady=(4, 8))
 
@@ -334,7 +341,8 @@ class WaymarkFloatingApp(LibraryMixin):
             self._make_btn(row3, "Clear", self.on_clear_lines, bg="#111827", fg="#9CA3AF", font=("TkDefaultFont", 8), padx=4, pady=2).pack(side="left", padx=(3, 0))
         else:
             self.lines_btn = None
-        self._make_btn(row3, "Load", self.on_load_file, bg="#111827", fg="#9CA3AF", font=("TkDefaultFont", 8), padx=4, pady=2).pack(side="left", padx=(3, 0))
+        self._make_btn(row3, "Import", self.on_import_flow, bg="#111827", fg="#9CA3AF", font=("TkDefaultFont", 8), padx=4, pady=2).pack(side="left", padx=(3, 0))
+        self._make_btn(row3, "Export", self.on_export_flow, bg="#111827", fg="#9CA3AF", font=("TkDefaultFont", 8), padx=4, pady=2).pack(side="left", padx=(3, 0))
         row4 = tk.Frame(self.card, bg="#111827")
         row4.pack(fill="x", pady=(8, 0))
         for label, command in [("Save profile", self.on_save_profile), ("Library", self.on_library), ("Steps / Areas", self.on_steps)]:

@@ -86,7 +86,10 @@ extension AppController {
     statusDot.layer?.cornerRadius = 4
     place(statusDot, 130, 21, 8, 8)
     statusLabel = makeLabel("", size: 11, weight: .semibold)
-    place(statusLabel, 144, 17, 148, 17)
+    place(statusLabel, 144, 17, 122, 17)
+    let about = button("i", #selector(onAbout), 268, 11, 22, quiet: true)
+    about.toolTip = "About Waymark"
+    about.setAccessibilityLabel("About Waymark")
     let minimize = button("−", #selector(onToggleCollapse), 294, 11, 26, size: 16, quiet: true)
     minimize.toolTip = "Compact mode"
     minimize.setAccessibilityLabel("Compact mode")
@@ -134,9 +137,9 @@ extension AppController {
     linesBtn = button("Lines: On", #selector(onToggleLines), 64, 269, 78, quiet: true)
     clearBtn = button("Clear", #selector(onClearLines), 144, 269, 55, quiet: true)
     clearBtn.toolTip = "Clear on-screen trails"
-    loadBtn = button("Import", #selector(onLoadFile), 203, 269, 66, quiet: true)
+    loadBtn = button("Import", #selector(onImportFlow), 203, 269, 66, quiet: true)
     saveProfileBtn = button("Save as", #selector(onSaveProfilePrompt), 271, 269, 78, quiet: true)
-    idleControls = [minus, plus, styleBtn, speedBtn, libraryBtn, loadBtn]
+    idleControls = [minus, plus, styleBtn, speedBtn, libraryBtn, loadBtn, about]
 
     miniBtn = CardButton(title: "Waymark", target: self, action: #selector(onToggleCollapse), fontSize: 12, weight: .semibold)
     miniBtn.setStyle(bg: .clear)

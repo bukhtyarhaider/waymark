@@ -12,7 +12,9 @@
 AppId=Waymark.Desktop
 AppName=Waymark
 AppVersion={#ReleaseVersion}
-AppPublisher=Waymark
+AppPublisher={#DeveloperName}
+AppPublisherURL={#ProjectURL}
+AppSupportURL={#ProjectURL}
 DefaultDirName={localappdata}\Programs\Waymark
 DefaultGroupName=Waymark
 PrivilegesRequired=lowest

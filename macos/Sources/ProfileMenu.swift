@@ -46,6 +46,18 @@ extension AppController {
       menu.addItem(del)
     }
 
+    menu.addItem(NSMenuItem.separator())
+    let importFlow = NSMenuItem(title: "Import flow…", action: #selector(onImportFlow), keyEquivalent: "")
+    importFlow.target = self
+    menu.addItem(importFlow)
+    let exportFlow = NSMenuItem(title: "Export flow…", action: #selector(onExportFlow), keyEquivalent: "")
+    exportFlow.target = self
+    exportFlow.isEnabled = take?.hasRecordedInput == true
+    menu.addItem(exportFlow)
+    let about = NSMenuItem(title: "About Waymark…", action: #selector(onAbout), keyEquivalent: "")
+    about.target = self
+    menu.addItem(about)
+
     let loc = NSPoint(x: 0, y: profileBtn.bounds.height + 4)
     menu.popUp(positioning: nil, at: loc, in: profileBtn)
   }

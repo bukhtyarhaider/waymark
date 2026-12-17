@@ -1,6 +1,7 @@
 """Build Waymark without modifying installed applications or user data."""
 import argparse
 import hashlib
+import json
 import os
 import platform
 import plistlib
@@ -44,7 +45,8 @@ def macos(release, work):
     binary.parent.mkdir(parents=True)
     resources = contents / "Resources"
     resources.mkdir()
-    info = dict(CFBundleName="Waymark", CFBundleExecutable="Waymark",
+    app_info = json.loads((ROOT / "APP_INFO.json").read_text(encoding="utf-8"))
+    info = dict(WaymarkDeveloper=app_info["developerName"], WaymarkProjectURL=app_info["projectURL"], CFBundleName="Waymark", CFBundleExecutable="Waymark",
                 CFBundleIdentifier="local.waymark.desktop", CFBundlePackageType="APPL",
                 CFBundleShortVersionString=release, CFBundleVersion=release,
                 CFBundleIconFile="AppIcon", LSUIElement=True, NSHighResolutionCapable=True)
@@ -64,10 +66,10 @@ def macos(release, work):
 def windows_kit(release):
     archive = OUT / f"Waymark-{release}-Windows-build-kit.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as kit:
-        for name in ("build.py", "Build-Windows.bat", "VERSION", "README.md", "windows/requirements.txt",
+        for name in ("build.py", "Build-Windows.bat", "VERSION", "APP_INFO.json", "README.md", "windows/requirements.txt",
                      "windows/motion.py", "windows/waymark.py", "windows/workflows.py",
                      "windows/library.py", "windows/native.py", "windows/smoke.py",
-                     "windows/installer.iss", "windows/scan.ps1"):
+                     "windows/installer.iss", "windows/scan.ps1", "windows/transfer.py"):
             kit.write(ROOT / name, "Waymark/" + name)
     print(archive)
 
@@ -82,26 +84,28 @@ def windows(release, work):
         run(sys.executable, "-m", "venv", OUT / ".venv")
     run(python, "-m", "pip", "install", "-r", "windows/requirements.txt")
     run(python, "-c", "import tkinter, pynput.mouse")
+    app_info = json.loads((ROOT / "APP_INFO.json").read_text(encoding="utf-8"))
     numbers = tuple(map(int, release.split("."))) + (0,)
     metadata = work / "version.txt"
     metadata.write_text(f"""VSVersionInfo(
       ffi=FixedFileInfo(filevers={numbers}, prodvers={numbers}, OS=0x40004, fileType=1),
       kids=[StringFileInfo([StringTable('040904B0', [
-        StringStruct('ProductName','Waymark'), StringStruct('FileVersion','{release}'),
+        StringStruct('ProductName','Waymark'), StringStruct('CompanyName',{app_info['developerName']!r}), StringStruct('FileVersion','{release}'),
         StringStruct('ProductVersion','{release}')])]),
         VarFileInfo([VarStruct('Translation',[1033,1200])])])""", encoding="utf-8")
     name = "Waymark"
     run(python, "-m", "PyInstaller", "--noconfirm", "--onedir", "--noupx", "--windowed",
         "--name", name, "--specpath", work, "--workpath", work / "cache",
         "--distpath", work, "--version-file", metadata, "--add-data", f"{VERSION_FILE};.",
-        "--collect-submodules", "pynput", ROOT / "windows" / "waymark.py")
+        "--add-data", f"{ROOT / 'APP_INFO.json'};.", "--collect-submodules", "pynput", ROOT / "windows" / "waymark.py")
     payload = work / name
     scan = ["powershell.exe", "-NoProfile", "-File", ROOT / "windows" / "scan.ps1", "-ScanPath"]
     run(*scan, payload)
     compiler = shutil.which("ISCC.exe") or Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Inno Setup 6" / "ISCC.exe"
     if not Path(compiler).is_file():
         raise SystemExit("Install Inno Setup 6 from https://jrsoftware.org/isinfo.php and rebuild.")
-    run(compiler, f"/DReleaseVersion={release}", f"/DPayloadDir={payload}",
+    run(compiler, f"/DReleaseVersion={release}", f"/DDeveloperName={app_info['developerName']}",
+        f"/DProjectURL={app_info['projectURL']}", f"/DPayloadDir={payload}",
         f"/DInstallerDir={work}", ROOT / "windows" / "installer.iss")
     installer = work / f"Waymark-{release}-Windows-Setup.exe"
     run(*scan, installer)
@@ -136,6 +140,10 @@ def check(work):
             shutil.copyfile(ROOT / "tests" / f"{case}-tests.swift", work / "main.swift")
             run(*swift, SOURCES / f"{source}.swift", work / "main.swift", "-o", work / case)
             run(work / case)
+        shutil.copyfile(ROOT / "tests" / "flow-tests.swift", work / "main.swift")
+        run(*swift, SOURCES / "Models.swift", SOURCES / "Areas.swift", SOURCES / "FlowFiles.swift",
+            work / "main.swift", "-o", work / "flows")
+        run(work / "flows")
 
 
 def main():

@@ -150,3 +150,61 @@ def step_summary(step, index):
         label = key.get('name') or key.get('char') or f'VK {key["vk"]}'
         return f'{index}. ' + '+'.join(step.get('modifiers', []) + [label])
     return f'{index}. {kind}'
+
+
+MAX_FLOW_BYTES = 20 * 1024 * 1024
+
+
+def decode_flow(data):
+    if not isinstance(data, dict):
+        raise ValueError('Not a Waymark flow file')
+    if data.get('schema') == 'waymark-flow':
+        if data.get('version') != 1:
+            raise ValueError('This flow format needs a newer Waymark version')
+        take, model = data.get('take'), data.get('model', {})
+        name = data.get('name')
+    elif 'take' in data:  # Existing saved profile JSON.
+        take, model, name = data['take'], data.get('model', {}), data.get('name')
+    else:  # Existing take JSON.
+        take, model, name = data, {}, 'Imported flow'
+    validate_take(take)
+    if take.get('platform') not in ('win32', 'windows'):
+        raise ValueError('This flow was recorded on another platform. Import it on its original platform.')
+    if len(take['clicks']) > 50000:
+        raise ValueError('Flow contains too many steps')
+    if not isinstance(name, str) or not name.strip() or len(name) > 200:
+        raise ValueError('Invalid flow name')
+    validate_model(model)
+    return name.strip(), copy.deepcopy(take), copy.deepcopy(model)
+
+
+def validate_model(model):
+    if not isinstance(model, dict):
+        raise ValueError('Invalid motion settings')
+    for key, value in model.items():
+        if key in ('landingOffsetMean', 'landingOffsetStd'):
+            if not isinstance(value, list) or len(value) != 2 or not all(number(v) for v in value):
+                raise ValueError('Invalid motion settings')
+        elif not number(value) or abs(value) > 1000000:
+            raise ValueError('Invalid motion settings')
+
+
+def flow_document(name, take, model, version):
+    validate_take(take)
+    validate_model(model)
+    document = dict(schema='waymark-flow', version=1, name=name, take=copy.deepcopy(take),
+                    model=copy.deepcopy(model), appVersion=version,
+                    exportedAt=datetime.now(timezone.utc).isoformat())
+    decode_flow(document)
+    if len(json.dumps(document, indent=2, ensure_ascii=False, allow_nan=False).encode('utf-8')) > MAX_FLOW_BYTES:
+        raise ValueError('Flow file exceeds 20 MB')
+    return document
+
+
+def read_flow(path):
+    path = Path(path)
+    with path.open('rb') as stream:
+        data = stream.read(MAX_FLOW_BYTES + 1)
+    if len(data) > MAX_FLOW_BYTES:
+        raise ValueError('Flow file exceeds 20 MB')
+    return decode_flow(json.loads(data))

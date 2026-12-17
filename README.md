@@ -60,6 +60,14 @@ For a future major release, first create a separate branch, for example `git swi
 
 Both platforms support saved profiles, click areas, drag gestures, clipboard actions, workflow playback and trails. Windows also records keyboard taps, shortcuts, right/middle clicks and scrolling. The Mac app also provides Accessibility target matching, playback speed controls and its on-screen area review tools. Record workflows on the platform where they will run; Windows rejects Mac takes rather than replaying Mac shortcuts or targets incorrectly.
 
+### Import, export and developer information (1.2.0)
+
+Use **Import** on the card or **Import flow** in Library to open a `.waymark.json` file. Each import creates a new Library entry with a new ID; repeated names receive a numeric suffix. Importing loads the flow for review and never starts it automatically. Existing profile JSON and take JSON are also accepted.
+
+Use **Export** on Windows, **Export flow** in the Mac profile menu, or **Export** for a selected Library profile to save its name, steps, click areas, screen size and motion settings. Exports can include typed or clipboard text. Keep shared files private. Flows are intended for the platform where they were recorded; the other platform rejects them. Files over 20 MB, unsupported format versions and invalid actions are rejected.
+
+Choose **About** on Windows or the **i** button on Mac for the version, developer **Bukhtyar Haider**, and a **Project / Support** link. The same developer details are included in app/installer metadata and maintained in [APP_INFO.json](APP_INFO.json).
+
 ### Windows profiles, areas and steps (1.1.0)
 
 - Choose **Record**, perform the task, then **Done**. Enter a profile name to keep it in **Library**, or cancel to retain just the latest take. **Save profile** creates a named copy. **Library** loads, renames and deletes saved profiles.
