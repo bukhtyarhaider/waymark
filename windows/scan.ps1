@@ -5,9 +5,13 @@ $status = Get-MpComputerStatus
 if (-not $status.AMServiceEnabled -or -not $status.AntivirusEnabled) {
     throw 'Microsoft Defender is unavailable. Build is not cleared for distribution.'
 }
-Update-MpSignature
-$status = Get-MpComputerStatus
-if ($status.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-2)) {
+# Reuse signatures updated within the last day. Repeated update requests can
+# restart Defender's service on hosted runners and fail with an RPC error.
+if ($status.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-1)) {
+    Update-MpSignature
+    $status = Get-MpComputerStatus
+}
+if ($status.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-1)) {
     throw 'Defender signatures are stale. Build is not cleared for distribution.'
 }
 Start-MpScan -ScanType CustomScan -ScanPath $resolved
