@@ -1,0 +1,147 @@
+"""Build Waymark without modifying installed applications or user data."""
+import argparse
+import os
+import platform
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+OUT = ROOT / "build"
+VERSION_FILE = ROOT / "VERSION"
+SOURCES = ROOT / "macos" / "Sources"
+
+
+def version(bump=None):
+    value = VERSION_FILE.read_text(encoding="ascii").strip()
+    if not re.fullmatch(r"(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}", value):
+        raise SystemExit("VERSION must be MAJOR.MINOR.PATCH")
+    if bump:
+        major, minor, patch = map(int, value.split("."))
+        value = {"patch": f"{major}.{minor}.{patch + 1}",
+                 "minor": f"{major}.{minor + 1}.0",
+                 "major": f"{major + 1}.0.0"}[bump]
+        VERSION_FILE.write_text(value + "\n", encoding="ascii")
+    return value
+
+
+def run(*args):
+    subprocess.run([str(arg) for arg in args], cwd=ROOT, check=True)
+
+
+def macos(release, work):
+    if sys.platform != "darwin":
+        raise SystemExit("Build the Mac app on macOS with Xcode Command Line Tools.")
+    app = work / "Waymark.app"
+    contents = app / "Contents"
+    binary = contents / "MacOS" / "Waymark"
+    binary.parent.mkdir(parents=True)
+    resources = contents / "Resources"
+    resources.mkdir()
+    info = dict(CFBundleName="Waymark", CFBundleExecutable="Waymark",
+                CFBundleIdentifier="local.waymark.desktop", CFBundlePackageType="APPL",
+                CFBundleShortVersionString=release, CFBundleVersion=release,
+                CFBundleIconFile="AppIcon", LSUIElement=True, NSHighResolutionCapable=True)
+    (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+    shutil.copyfile(ROOT / "macos" / "AppIcon.icns", resources / "AppIcon.icns")
+    cache = OUT / ".swift-cache"
+    run("xcrun", "swiftc", "-O", "-swift-version", "5", "-module-cache-path",
+        cache, *sorted(SOURCES.glob("*.swift")), "-o", binary)
+    run("codesign", "--force", "--sign", "-", app)
+    run("codesign", "--verify", "--strict", app)
+    archive = OUT / f"Waymark-{release}-macOS-{platform.machine()}.zip"
+    run("ditto", "-c", "-k", "--keepParent", app, work / archive.name)
+    (work / archive.name).replace(archive)
+    print(archive)
+
+
+def windows_kit(release):
+    archive = OUT / f"Waymark-{release}-Windows-build-kit.zip"
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as kit:
+        for name in ("build.py", "Build-Windows.bat", "VERSION", "windows/requirements.txt",
+                     "windows/motion.py", "windows/waymark.py"):
+            kit.write(ROOT / name, "Waymark/" + name)
+    print(archive)
+
+
+def windows(release, work):
+    if sys.platform != "win32":
+        windows_kit(release)
+        print("Extract the kit on Windows and run Build-Windows.bat to compile the EXE.")
+        return
+    python = OUT / ".venv" / "Scripts" / "python.exe"
+    if not python.exists():
+        run(sys.executable, "-m", "venv", OUT / ".venv")
+    run(python, "-m", "pip", "install", "-r", "windows/requirements.txt")
+    run(python, "-c", "import tkinter, pynput.mouse")
+    numbers = tuple(map(int, release.split("."))) + (0,)
+    metadata = work / "version.txt"
+    metadata.write_text(f"""VSVersionInfo(
+      ffi=FixedFileInfo(filevers={numbers}, prodvers={numbers}, OS=0x40004, fileType=1),
+      kids=[StringFileInfo([StringTable('040904B0', [
+        StringStruct('ProductName','Waymark'), StringStruct('FileVersion','{release}'),
+        StringStruct('ProductVersion','{release}')])]),
+        VarFileInfo([VarStruct('Translation',[1033,1200])])])""", encoding="utf-8")
+    name = f"Waymark-{release}-Windows"
+    run(python, "-m", "PyInstaller", "--noconfirm", "--onefile", "--windowed",
+        "--name", name, "--specpath", work, "--workpath", work / "cache",
+        "--distpath", work, "--version-file", metadata, "--add-data", f"{VERSION_FILE};.",
+        "--collect-submodules", "pynput", ROOT / "windows" / "waymark.py")
+    exe = OUT / (name + ".exe")
+    subprocess.run([work / exe.name, "--smoke-test"], check=True, timeout=60,
+                   env={**os.environ, "LOCALAPPDATA": str(work / "test-data")})
+    (work / exe.name).replace(exe)
+    print(exe)
+
+
+def check(work):
+    for path in (ROOT / "windows").glob("*.py"):
+        compile(path.read_bytes(), str(path), "exec")
+    run(sys.executable, "-m", "unittest", "discover", "-s", "tests")
+    if sys.platform == "darwin":
+        swift = ["xcrun", "swiftc", "-swift-version", "5", "-module-cache-path", OUT / ".swift-cache"]
+        run(*swift, "-typecheck", *sorted(SOURCES.glob("*.swift")))
+        for case, source in [("area", "Areas"), ("speed", "PlaybackSpeed")]:
+            shutil.copyfile(ROOT / "tests" / f"{case}-tests.swift", work / "main.swift")
+            run(*swift, SOURCES / f"{source}.swift", work / "main.swift", "-o", work / case)
+            run(work / case)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("target", nargs="?", choices=["mac", "windows", "all", "check", "ui-test", "version"],
+                        default="all" if sys.platform == "darwin" else "windows")
+    parser.add_argument("--bump", choices=["patch", "minor", "major"])
+    args = parser.parse_args()
+    if args.bump and args.target != "version":
+        parser.error("Use 'version --bump' separately. Builds never change VERSION.")
+    release = version(args.bump)
+    print(f"Waymark {release}", flush=True)
+    if args.target == "version":
+        return
+    OUT.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+        work = Path(tmp)
+        if args.target == "ui-test":
+            if sys.platform != "darwin":
+                raise SystemExit("The AppKit tests require a Mac desktop.")
+            shutil.copyfile(ROOT / "tests/card-tests.swift", work / "main.swift")
+            run("xcrun", "swiftc", "-swift-version", "5", "-module-cache-path", OUT / ".swift-cache",
+                *(p for p in sorted(SOURCES.glob("*.swift")) if p.name != "main.swift"),
+                work / "main.swift", "-o", work / "card")
+            run(work / "card")
+        if args.target == "check":
+            check(work)
+        if args.target in ("mac", "all"):
+            macos(release, work)
+        if args.target in ("windows", "all"):
+            windows(release, work)
+
+
+if __name__ == "__main__":
+    main()
