@@ -128,6 +128,54 @@ def run(app):
             pump(0.15)
             if app.state['status'] != 'Done · 1/1' or read('result.json')['text'] != 'Waymark clipboard test':
                 raise RuntimeError(f'Native replay failed: {app.state}')
+            # Exercise the settings and actual low-level event filter. Our tagged
+            # motion must not pause itself; small external jitter is tolerated,
+            # deliberate external motion pauses and resumes the same flow.
+            app._save_preferences(speed=1.5, sensitivity='balanced')
+            saved = json.loads(Path(app.preferences_path).read_text(encoding='utf-8'))
+            if saved != {'speed': 1.5, 'sensitivity': 'balanced'}:
+                raise RuntimeError('Playback preferences did not persist')
+            (folder / 'reset').touch()
+            pump(0.15)
+            activate(target['hwnd'])
+            app.playback_window = target['hwnd']
+            app.stop_event.clear()
+            app.pause_event.set()
+            app._set_state(mode='running')
+            worker = threading.Thread(target=app._replay_worker, args=(app.take, app.model, 'smarter', 1), daemon=True)
+            worker.start()
+            deadline = time.monotonic() + 8
+            while len(app.ov_active) < 2 and time.monotonic() < deadline:
+                pump(0.01)
+            if len(app.ov_active) < 2:
+                raise RuntimeError('Smart playback did not start moving')
+            x, y = app.mouse_ctrl.position
+            app.mouse_ctrl.position = (x + 2, y + 1)
+            pump(0.035)
+            if app.state['mode'] == 'paused':
+                raise RuntimeError('Small pointer jitter incorrectly paused playback')
+            for _ in range(8):
+                if app.state['mode'] == 'paused':
+                    break
+                x, y = app.mouse_ctrl.position
+                app.mouse_ctrl.position = (x + 10, y)
+                pump(0.04)
+            if app.state['mode'] != 'paused':
+                raise RuntimeError('External pointer movement did not pause playback')
+            pump(0.1)
+            app.on_run_or_pause()
+            deadline = time.monotonic() + 25
+            while worker.is_alive() and time.monotonic() < deadline:
+                pump(0.05)
+            if worker.is_alive():
+                app.stop_event.set()
+                app.pause_event.set()
+                worker.join(timeout=5)
+                raise RuntimeError('Resume after pointer interference timed out')
+            pump(0.15)
+            if app.state['status'] != 'Done · 1/1' or read('result.json')['text'] != 'Waymark clipboard test':
+                raise RuntimeError(f'Pause/resume replay failed: {app.state}')
+            print('Smart movement, speed persistence, jitter tolerance and native pause/resume checks passed', flush=True)
             app.profiles.delete(profile['id'])
             print('Windows native record/copy/paste/replay and Library/Areas checks passed', flush=True)
         finally:

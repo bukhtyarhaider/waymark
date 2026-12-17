@@ -60,6 +60,16 @@ For a future major release, first create a separate branch, for example `git swi
 
 Both platforms support saved profiles, click areas, drag gestures, clipboard actions, workflow playback and trails. Windows also records keyboard taps, shortcuts, right/middle clicks and scrolling. The Mac app also provides Accessibility target matching, playback speed controls and its on-screen area review tools. Record workflows on the platform where they will run; Windows rejects Mac takes rather than replaying Mac shortcuts or targets incorrectly.
 
+### Windows movement, speed and recovery (1.3.0)
+
+**Speed** offers **0.75×**, **1×**, **1.25×** and **1.5×**, matching Mac. It changes pointer travel for playback and Test. Recorded waits, click settling, clipboard timeouts and drag durations keep their timing. The preference is saved on this computer.
+
+**Smarter** movement uses varied acceleration and deceleration, subtle path/timing variation and occasional short corrections before landing. Unmarked clicks still land at the exact recorded position; click areas retain their explicit bounds. This is a movement style, not a guarantee that movement is indistinguishable from a person's.
+
+**Mouse** sensitivity defaults to **Balanced**, with **Strict** and **Tolerant** choices. Detection accounts for display scale and accumulates external movement over a short window to tolerate brief jitter. Waymark tags its own mouse input so it does not count toward interference detection. This does not change Windows mouse settings or block your input.
+
+Mouse interference pauses the flow at its current step. Check the target and choose **Resume** (or **F8**) to restore focus and pointer position, then continue after a three-second countdown. Finished clicks and clipboard actions are not repeated. An interrupted drag releases its button and offers **Retry step**; restore the affected control before explicitly retrying. **Restart flow** begins again at the first step. **Escape** or **Stop** cancels playback immediately. These playback controls require the target app's layout to remain suitable for the pending action.
+
 ### Import, export and developer information (1.2.0)
 
 Use **Import** on the card or **Import flow** in Library to open a `.waymark.json` file. Each import creates a new Library entry with a new ID; repeated names receive a numeric suffix. Importing loads the flow for review and never starts it automatically. Existing profile JSON and take JSON are also accepted.

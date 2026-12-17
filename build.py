@@ -69,7 +69,7 @@ def windows_kit(release):
         for name in ("build.py", "Build-Windows.bat", "VERSION", "APP_INFO.json", "README.md", "windows/requirements.txt",
                      "windows/motion.py", "windows/waymark.py", "windows/workflows.py",
                      "windows/library.py", "windows/native.py", "windows/smoke.py",
-                     "windows/installer.iss", "windows/scan.ps1", "windows/transfer.py"):
+                     "windows/installer.iss", "windows/scan.ps1", "windows/transfer.py", "windows/playback.py"):
             kit.write(ROOT / name, "Waymark/" + name)
     print(archive)
 

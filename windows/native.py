@@ -32,3 +32,77 @@ def activate(hwnd):
         fn.argtypes = [ctypes.c_void_p]
         if not fn(hwnd):
             raise RuntimeError('Could not restore target window; focus it and try again')
+
+
+# Tag our own SendInput events so playback monitoring can distinguish them from
+# external input. This does not suppress input or alter Windows security flags.
+WAYMARK_INPUT_TAG = 0x574D4152
+
+
+class _MouseInput(ctypes.Structure):
+    _fields_ = [('dx', ctypes.c_int32), ('dy', ctypes.c_int32), ('mouseData', ctypes.c_uint32),
+                ('dwFlags', ctypes.c_uint32), ('time', ctypes.c_uint32), ('dwExtraInfo', ctypes.c_size_t)]
+
+
+class _KeyboardInput(ctypes.Structure):
+    _fields_ = [('wVk', ctypes.c_uint16), ('wScan', ctypes.c_uint16), ('dwFlags', ctypes.c_uint32),
+                ('time', ctypes.c_uint32), ('dwExtraInfo', ctypes.c_size_t)]
+
+
+class _HardwareInput(ctypes.Structure):
+    _fields_ = [('uMsg', ctypes.c_uint32), ('wParamL', ctypes.c_uint16), ('wParamH', ctypes.c_uint16)]
+
+
+class _InputUnion(ctypes.Union):
+    _fields_ = [('mi', _MouseInput), ('ki', _KeyboardInput), ('hi', _HardwareInput)]
+
+
+class _Input(ctypes.Structure):
+    _fields_ = [('type', ctypes.c_uint32), ('data', _InputUnion)]
+
+
+def _send_mouse(flags, x=0, y=0, data=0):
+    event = _Input(0, _InputUnion(mi=_MouseInput(x, y, data & 0xFFFFFFFF, flags, 0, WAYMARK_INPUT_TAG)))
+    send = ctypes.windll.user32.SendInput
+    send.argtypes = [ctypes.c_uint32, ctypes.POINTER(_Input), ctypes.c_int]
+    send.restype = ctypes.c_uint32
+    if send(1, ctypes.byref(event), ctypes.sizeof(_Input)) != 1:
+        raise RuntimeError('Windows did not accept pointer input; check the target app permissions')
+
+
+def post_pointer(point):
+    if sys.platform != 'win32':
+        return False
+    metrics = ctypes.windll.user32.GetSystemMetrics
+    left, top, width, height = (metrics(i) for i in (76, 77, 78, 79))
+    x = round((point[0] - left) * 65535 / max(1, width - 1))
+    y = round((point[1] - top) * 65535 / max(1, height - 1))
+    _send_mouse(0x0001 | 0x8000 | 0x4000, max(0, min(65535, x)), max(0, min(65535, y)))
+    return True
+
+
+def post_button(name, pressed):
+    if sys.platform != 'win32':
+        return False
+    flags = {'left': (0x0002, 0x0004), 'right': (0x0008, 0x0010), 'middle': (0x0020, 0x0040)}
+    _send_mouse(flags[name][0 if pressed else 1])
+    return True
+
+
+def post_scroll(dx, dy):
+    if sys.platform != 'win32':
+        return False
+    if dy:
+        _send_mouse(0x0800, data=round(dy * 120))
+    if dx:
+        _send_mouse(0x1000, data=round(dx * 120))
+    return True
+
+
+def display_scale():
+    if sys.platform == 'win32':
+        try:
+            return ctypes.windll.user32.GetDpiForSystem() / 96
+        except AttributeError:
+            pass
+    return 1.0

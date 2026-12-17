@@ -16,7 +16,9 @@ from motion import clamp, fit_model_from_take, generate_segment
 from workflows import ProfileStore, atomic_json, validate_take, landing, KEY_NAMES
 from library import LibraryMixin
 from transfer import TransferMixin
-from native import clipboard_sequence, foreground_window, is_own_window, activate
+from native import (clipboard_sequence, foreground_window, is_own_window, activate,
+                    post_pointer, post_button, post_scroll, display_scale, WAYMARK_INPUT_TAG)
+from playback import PlaybackPaused, MotionGuard, SPEEDS, SENSITIVITIES, preferences, motion_frames
 
 if sys.platform == "win32":
     try:
@@ -209,6 +211,11 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
             "total_reps": 1,
         }
 
+        self.preferences_path = os.path.join(BASE_DIR, 'preferences.json')
+        settings = preferences(self.preferences_path)
+        self.playback_speed = settings['speed']
+        self.mouse_sensitivity = settings['sensitivity']
+        self.restart_requested = threading.Event()
         self.repeat_count = 1
         self.style_index = 0
         self.collapsed = False
@@ -322,7 +329,11 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
         self.rec_btn = self._make_btn(row1, "Record", self.on_toggle_record, bg="#1F2937", fg="#FCA5A5", padx=10, pady=6)
         self.rec_btn.pack(side="left", padx=(6, 0))
 
+        self.recovery_row = tk.Frame(self.card, bg="#111827")
+        tk.Label(self.recovery_row, text="Check target before continuing", bg="#111827", fg="#FCD34D", font=("TkDefaultFont", 8)).pack(side="left")
+        self._make_btn(self.recovery_row, "Restart flow", self.on_restart, padx=7, pady=2).pack(side="right")
         row2 = tk.Frame(self.card, bg="#111827")
+        self.repeat_row = row2
         row2.pack(fill="x", pady=(8, 0))
         tk.Label(row2, text="Repeat", bg="#111827", fg="#D1D5DB", font=("TkDefaultFont", 8)).pack(side="left")
         self._make_btn(row2, "−", lambda: self.adjust_repeat(-1), bg="#1F2937", fg="#FFFFFF", padx=6, pady=2).pack(side="left", padx=(6, 0))
@@ -331,6 +342,13 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
         self._make_btn(row2, "+", lambda: self.adjust_repeat(1), bg="#1F2937", fg="#FFFFFF", padx=6, pady=2).pack(side="left")
         self.style_btn = self._make_btn(row2, f"Style: {STYLE_LABELS[STYLES[self.style_index]]}", self.cycle_style, bg="#1F2937", fg="#E5E7EB", font=("TkDefaultFont", 8), padx=8, pady=3)
         self.style_btn.pack(side="right")
+
+        self.settings_row = tk.Frame(self.card, bg="#111827")
+        self.settings_row.pack(fill="x", pady=(8, 0))
+        self.speed_btn = self._make_btn(self.settings_row, self._speed_label(), self.on_speed_menu, font=("TkDefaultFont", 8), padx=8, pady=3)
+        self.speed_btn.pack(side="left")
+        self.sensitivity_btn = self._make_btn(self.settings_row, self._sensitivity_label(), self.on_sensitivity_menu, font=("TkDefaultFont", 8), padx=8, pady=3)
+        self.sensitivity_btn.pack(side="right")
 
         row3 = tk.Frame(self.card, bg="#111827")
         row3.pack(fill="x", pady=(8, 0))
@@ -361,6 +379,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
             self.toggle_collapse()
 
     def _start_drag(self, event):
+        self._request_pause('Waymark moved')
         self.dragged = False
         self.press = (event.x_root, event.y_root)
         self.drag_origin = (event.x_root - self.root.winfo_x(), event.y_root - self.root.winfo_y())
@@ -445,14 +464,14 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
             self.status_lbl.config(fg="#FCA5A5")
             self._style_btn(self.rec_btn, text="Done", bg="#DC2626", fg="#FFFFFF")
             self._style_btn(self.run_btn, text="Start", bg="#1F2937", fg="#6B7280")
-        elif mode == "running":
+        elif mode in ("running", "resuming"):
             self.status_lbl.config(fg="#6EE7B7")
             self._style_btn(self.rec_btn, text="Record", bg="#1F2937", fg="#6B7280")
             self._style_btn(self.run_btn, text="Pause", bg="#B45309", fg="#FFFFFF")
         elif mode == "paused":
             self.status_lbl.config(fg="#FCD34D")
             self._style_btn(self.rec_btn, text="Record", bg="#1F2937", fg="#6B7280")
-            self._style_btn(self.run_btn, text="Resume", bg="#1D4ED8", fg="#FFFFFF")
+            self._style_btn(self.run_btn, text="Retry step" if st.get("retry_step") else "Resume", bg="#1D4ED8", fg="#FFFFFF")
         elif mode == "testing":
             self.status_lbl.config(fg="#93C5FD")
             self._style_btn(self.run_btn, text="Testing…", bg="#1F2937", fg="#9CA3AF")
@@ -461,6 +480,56 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
             self._style_btn(self.rec_btn, text="Record", bg="#1F2937", fg="#FCA5A5")
             label = f"Start {self.repeat_count}×" if self.repeat_count > 1 else "Start"
             self._style_btn(self.run_btn, text=label, bg="#1D4ED8" if self.take else "#1F2937", fg="#FFFFFF" if self.take else "#9CA3AF")
+
+        if mode == 'paused':
+            if not self.recovery_row.winfo_manager():
+                self.recovery_row.pack(fill='x', pady=(8, 0), before=self.repeat_row)
+        elif self.recovery_row.winfo_manager():
+            self.recovery_row.pack_forget()
+
+    def _speed_label(self):
+        return f'Speed: {self.playback_speed:g}×'
+
+    def _sensitivity_label(self):
+        return f'Mouse: {self.mouse_sensitivity.title()}'
+
+    def _save_preferences(self, speed=None, sensitivity=None):
+        if self.state['mode'] != 'idle':
+            return
+        speed = self.playback_speed if speed is None else speed
+        sensitivity = self.mouse_sensitivity if sensitivity is None else sensitivity
+        if speed not in SPEEDS or sensitivity not in SENSITIVITIES:
+            return
+        try:
+            atomic_json(self.preferences_path, dict(speed=speed, sensitivity=sensitivity))
+        except OSError as exc:
+            self._set_state(sub=f'Could not save playback settings: {exc}')
+            return
+        self.playback_speed, self.mouse_sensitivity = speed, sensitivity
+        self._style_btn(self.speed_btn, text=self._speed_label())
+        self._style_btn(self.sensitivity_btn, text=self._sensitivity_label())
+
+    def on_speed_menu(self):
+        if self.state['mode'] != 'idle':
+            return
+        menu = tk.Menu(self.root, tearoff=False)
+        menu.add_command(label='Pointer travel only · waits and drags keep timing', state='disabled')
+        menu.add_separator()
+        for speed, label in zip(SPEEDS, ('Slower', 'Normal', 'A little faster', 'Fast')):
+            prefix = '✓ ' if speed == self.playback_speed else ''
+            menu.add_command(label=f'{prefix}{speed:g}× · {label}', command=lambda value=speed: self._save_preferences(speed=value))
+        menu.tk_popup(self.root.winfo_pointerx(), self.root.winfo_pointery())
+
+    def on_sensitivity_menu(self):
+        if self.state['mode'] != 'idle':
+            return
+        menu = tk.Menu(self.root, tearoff=False)
+        menu.add_command(label='Mouse movement pauses · Escape always stops', state='disabled')
+        menu.add_separator()
+        for key, description in [('strict', 'Small deliberate movement'), ('balanced', 'Ignore brief bumps'), ('tolerant', 'Larger deliberate movement')]:
+            prefix = '✓ ' if key == self.mouse_sensitivity else ''
+            menu.add_command(label=f'{prefix}{key.title()} · {description}', command=lambda value=key: self._save_preferences(sensitivity=value))
+        menu.tk_popup(self.root.winfo_pointerx(), self.root.winfo_pointery())
 
     def _tick_ui(self):
         hwnd = foreground_window()
@@ -499,7 +568,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
                 return
         self.stop_event.clear()
         self.pause_event.set()
-        self._set_state(mode="testing", status="Testing", sub="Drawing a sample arc beside this card (no clicks)")
+        self._set_state(mode="testing", status="Testing", sub="Testing the selected movement style and speed · no clicks")
         threading.Thread(target=self._test_worker, daemon=True).start()
 
     def _test_worker(self):
@@ -514,10 +583,10 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
             self.ov_dashed = False
             self.ov_cursor = start
             self.dirty_overlay = True
-        self.mouse_ctrl.position = start
+        self._post_pointer(start)
         expected = start
         for a, b in ((start, mid), (mid, end)):
-            frames = generate_segment(a, b, self.model, "explore", self.screen_w, self.screen_h)
+            frames = motion_frames(generate_segment(a, b, self.model, STYLES[self.style_index], self.screen_w, self.screen_h), self.playback_speed)
             for fx, fy, dt in frames:
                 if self.stop_event.is_set():
                     with self.lock:
@@ -525,7 +594,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
                         self.dirty_overlay = True
                     self._set_state(mode='idle', status='Stopped', sub='Test stopped')
                     return
-                self.mouse_ctrl.position = (fx, fy)
+                self._post_pointer((fx, fy))
                 expected = (fx, fy)
                 with self.lock:
                     self.ov_active.append(expected)
@@ -704,81 +773,142 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
         self.on_save_profile()
 
     def on_run_or_pause(self):
-        with self.lock:
-            mode = self.state["mode"]
-        if mode == "recording":
+        mode = self.state['mode']
+        if mode == 'recording':
             self._stop_recording()
-            return
-        if mode == "running":
-            self.pause_event.clear()
-            with self.lock:
-                self.state["mode"] = "paused"
-                self.state["status"] = f"Paused · {self.state['current_rep']}/{self.state['total_reps']}"
-                self.state["sub"] = "Click Resume to continue or Stop to cancel"
-            return
-        if mode == "paused":
-            try:
-                activate(self.playback_window)
-            except RuntimeError as exc:
-                self._set_state(sub=str(exc))
+        elif mode in ('running', 'resuming'):
+            self._request_pause('Paused by you')
+        elif mode == 'paused':
+            self.pause_event.set()  # Worker restores focus and handles the countdown.
+        elif mode == 'idle':
+            if not self.take or not self.take.get('clicks'):
+                self._set_state(sub='Record a flow or choose Import first')
                 return
+            try:
+                validate_take(self.take)
+                self.playback_window = self.target_window
+                activate(self.playback_window)
+            except (ValueError, RuntimeError) as exc:
+                self._set_state(status='Cannot start', sub=str(exc))
+                return
+            self.stop_event.clear()
             self.pause_event.set()
-            with self.lock:
-                self.state["mode"] = "running"
-                self.state["status"] = f"Running · {self.state['current_rep']}/{self.state['total_reps']}"
-                self.state["sub"] = "Continuing on a fresh path · move mouse to stop"
-            return
-        if mode != "idle":
-            return
-        if not self.take or not self.take.get("clicks"):
-            self._set_state(sub="Record a task or click Load first")
-            return
+            self._set_state(mode='running', status=f'Running · 1/{self.repeat_count}',
+                            sub='F8 pauses · Escape stops', current_rep=1, total_reps=self.repeat_count)
+            threading.Thread(target=self._replay_worker,
+                args=(self.take, dict(self.model), STYLES[self.style_index], self.repeat_count), daemon=True).start()
 
-        try:
-            validate_take(self.take)
-            self.playback_window = self.target_window
-            activate(self.playback_window)
-        except (ValueError, RuntimeError) as exc:
-            self._set_state(status='Cannot start', sub=str(exc))
-            return
-        self.stop_event.clear()
-        self.pause_event.set()
-        total = self.repeat_count
-        style = STYLES[self.style_index]
-        self._set_state(mode="running", status=f"Running · 1/{total}", sub="Starting… move mouse anytime to stop", current_rep=1, total_reps=total)
-        threading.Thread(target=self._replay_worker, args=(self.take, dict(self.model), style, total), daemon=True).start()
+    def on_restart(self):
+        if self.state['mode'] == 'paused':
+            self.restart_requested.set()
+            self.pause_event.set()
+
+    def _request_pause(self, reason):
+        with self.lock:
+            if self.state['mode'] not in ('running', 'resuming'):
+                return
+            self.pause_event.clear()
+            self.state.update(mode='paused', status='Paused', pause_reason=reason,
+                              sub=f'{reason} · check the target, then Resume · Escape stops')
 
     def on_stop(self):
-        with self.lock:
-            mode = self.state["mode"]
-        if mode == "recording":
+        mode = self.state['mode']
+        if mode == 'recording':
             self._stop_recording()
-            return
-        if mode in ("running", "paused", "testing"):
+        elif mode in ('running', 'paused', 'resuming', 'testing'):
             self.stop_event.set()
             self.pause_event.set()
-            with self.lock:
-                self.ov_cursor = None
-                self.dirty_overlay = True
-            self._set_state(mode="stopping", status="Stopping", sub="Waiting for input release…")
+            self._set_state(mode='stopping', status='Stopping', sub='Releasing held inputs…')
 
-    def _sleep_interruptible(self, seconds: float) -> bool:
-        if self.stop_event.is_set():
-            return False
-        while not self.pause_event.is_set():
-            if self.stop_event.wait(0.015):
-                return False
+    def _sleep_interruptible(self, seconds):
         end = time.perf_counter() + seconds
-        while time.perf_counter() < end:
+        while True:
             if self.stop_event.is_set():
                 return False
+            if not self.pause_event.is_set():
+                raise PlaybackPaused(max(0, end - time.perf_counter()))
+            remaining = end - time.perf_counter()
+            if remaining <= 0:
+                return True
+            self.stop_event.wait(min(0.015, remaining))
+
+    def _post_pointer(self, point):
+        if not post_pointer(point):
+            self.mouse_ctrl.position = point
+        self.resume_position = tuple(self.mouse_ctrl.position)
+
+    def _post_button(self, button, pressed):
+        if not post_button(button.name, pressed):
+            (self.mouse_ctrl.press if pressed else self.mouse_ctrl.release)(button)
+
+    def _click(self, button):
+        if not post_button(button.name, True):
+            self.mouse_ctrl.click(button, 1)
+            return
+        try:
+            if not post_button(button.name, False):
+                self.mouse_ctrl.release(button)
+        except Exception:
+            self.mouse_ctrl.release(button)
+            raise
+
+    def _pointer_filter(self, msg, data):
+        point = (data.pt.x, data.pt.y)
+        previous = self.input_last
+        self.input_last = point
+        if data.flags & 1 and int(data.dwExtraInfo or 0) == WAYMARK_INPUT_TAG:
+            return True
+        if self.state['mode'] not in ('running', 'resuming'):
+            return True
+        if self._point_inside_self(*point):
+            self.motion_guard.reset()
+            return True
+        if msg == 0x0200:  # WM_MOUSEMOVE; sample external deltas, not our own travel.
+            if self.motion_guard.observe(point[0] - previous[0], point[1] - previous[1], time.perf_counter()):
+                self._request_pause('Pointer moved')
+        elif msg in (0x0201, 0x0204, 0x0207, 0x020A, 0x020B, 0x020E):
+            self._request_pause('Mouse click or scroll detected')
+        return True  # Observe only: never block or suppress the user's input.
+
+    def _wait_for_resume(self, step_index, total_steps, context):
+        retry = bool(context.get('retry_drag'))
+        while not self.stop_event.is_set():
+            self._set_state(mode='paused', status=f'Paused · step {step_index + 1}/{total_steps}',
+                retry_step=retry, sub=('Drag interrupted · restore the target, then Retry step' if retry else
+                    f'{self.state.get("pause_reason", "Paused")} · Resume or Restart flow · Escape stops'))
             while not self.pause_event.is_set():
-                if self.stop_event.is_set():
+                if self.stop_event.wait(0.02):
                     return False
-                time.sleep(0.015)
-                end += 0.015
-            time.sleep(min(0.015, max(0.001, end - time.perf_counter())))
-        return not self.stop_event.is_set()
+            if self.stop_event.is_set():
+                return False
+            try:
+                window = getattr(self, 'playback_window', 0)
+                if not window:
+                    window = foreground_window()
+                    if is_own_window(window):
+                        raise RuntimeError('Focus the target window, then press F8 to resume')
+                    self.playback_window = window
+                activate(window)
+                position = getattr(self, 'resume_position', tuple(self.mouse_ctrl.position))
+                if not self._point_inside_self(*position):
+                    self._post_pointer(position)
+                self.motion_guard.reset()
+                self._set_state(mode='resuming', status='Resuming', sub='Restoring the target · Escape stops')
+                for count in (3, 2, 1):
+                    self._set_state(status=f'Resuming · {count}')
+                    if not self._sleep_interruptible(1):
+                        return False
+                context['retry_drag'] = False
+                if not context.get('action_done'):
+                    context['elapsed'] = 0
+                self._set_state(mode='running', status=f'Running · {self.state.get("current_rep", 1)}/{self.state.get("total_reps", 1)}', retry_step=False)
+                return True
+            except PlaybackPaused:
+                continue
+            except RuntimeError as exc:
+                self._set_state(pause_reason=str(exc))
+                self.pause_event.clear()
+        return False
 
     def _shortcut(self, key, modifiers):
         held = []
@@ -793,129 +923,198 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
             for modifier in reversed(held):
                 self.keyboard_ctrl.release(modifier)
 
-    def _wait_clipboard(self, baseline):
-        remaining = 5.0
-        while remaining > 0:
+    def _wait_clipboard(self, baseline, context=None):
+        context = context if context is not None else {}
+        context.setdefault('clipboard_remaining', 5.0)
+        while context['clipboard_remaining'] > 0:
+            if not self._sleep_interruptible(0):
+                return False
             if clipboard_sequence() != baseline:
                 return True
             if not self._sleep_interruptible(0.05):
                 return False
-            remaining -= 0.05
+            context['clipboard_remaining'] -= 0.05
         raise RuntimeError('Clipboard did not change within 5 seconds; check the copy step')
 
     def _move_pointer(self, dst, model, style, duration=None):
-        cur = tuple(self.mouse_ctrl.position)
-        frames = generate_segment(cur, dst, model, style, self.screen_w, self.screen_h)
-        if duration is not None:
-            span = sum(f[2] for f in frames)
-            frames = [(x, y, dt * max(duration, 0.05) / span) for x, y, dt in frames]
-        expected = cur
+        frames = motion_frames(generate_segment(tuple(self.mouse_ctrl.position), dst, model,
+                            style, self.screen_w, self.screen_h), getattr(self, 'playback_speed', 1.0), duration)
         for x, y, dt in frames:
             if not self._sleep_interruptible(0):
                 return False
-            if math.dist(self.mouse_ctrl.position, expected) > 6:
-                raise RuntimeError('Pointer moved; playback stopped')
-            self.mouse_ctrl.position = (x, y)
-            expected = tuple(self.mouse_ctrl.position)
+            self._post_pointer((x, y))
             with self.lock:
-                self.ov_active.append(expected)
-                self.ov_cursor = expected
+                self.ov_active.append(self.resume_position)
+                self.ov_cursor = self.resume_position
                 self.dirty_overlay = True
             if not self._sleep_interruptible(dt):
                 return False
         return True
 
+    def _execute_step(self, step, context, model, style, sx, sy, previous_baseline):
+        kind = step.get('kind') or 'click'
+        if not context.get('action_done'):
+            if not self._sleep_interruptible(0):
+                return False
+            foreground = foreground_window()
+            if is_own_window(foreground):
+                if kind not in ('click', 'scroll'):
+                    self._request_pause('Restore the target window')
+                    raise PlaybackPaused()
+            elif foreground:
+                self.playback_window = foreground
+            if kind in ('click', 'scroll'):
+                if 'destination' not in context:
+                    context['destination'] = landing(step, sx, sy, self.screen_w, self.screen_h,
+                                                    style == 'rigid', self._point_inside_self)
+                dst = context['destination']
+                context['phase'] = 'movement'
+                if not self._move_pointer(dst, model, style):
+                    return False
+                # Small bumps may be ignored during travel, but a click always needs an exact,
+                # stationary landing. Reposition once, then pause if the pointer is still moving.
+                for attempt in range(2):
+                    if not self._sleep_interruptible(0.05):
+                        return False
+                    if math.dist(self.mouse_ctrl.position, dst) <= 2:
+                        break
+                    if attempt == 1:
+                        self._request_pause('Pointer moved near the target')
+                        raise PlaybackPaused()
+                    if not self._move_pointer(dst, model, 'rigid'):
+                        return False
+                if self._point_inside_self(*dst):
+                    self._request_pause('Move Waymark away from the target')
+                    raise PlaybackPaused()
+                context['baseline'] = clipboard_sequence()
+                if kind == 'scroll':
+                    if not post_scroll(step['dx'], step['dy']):
+                        self.mouse_ctrl.scroll(step['dx'], step['dy'])
+                elif step.get('dragEndX') is not None:
+                    end = (step['dragEndX'] * sx, step['dragEndY'] * sy)
+                    if not (0 <= end[0] < self.screen_w and 0 <= end[1] < self.screen_h) or self._point_inside_self(*end):
+                        raise RuntimeError('Drag destination is outside the display or covered by Waymark')
+                    button = getattr(mouse.Button, step.get('button', 'left'))
+                    context['retry_drag'] = True
+                    context['phase'] = 'drag'
+                    self.held_button = button
+                    self._post_button(button, True)
+                    try:
+                        if not self._move_pointer(end, model, 'rigid', (step.get('endT', step['t'] + 300) - step['t']) / 1000):
+                            return False
+                    finally:
+                        self._post_button(button, False)
+                        self.held_button = None
+                    context['retry_drag'] = False
+                else:
+                    self._click(getattr(mouse.Button, step.get('button', 'left')))
+            elif kind in ('copy', 'cut', 'paste'):
+                context['baseline'] = clipboard_sequence()
+                self._shortcut({'copy': 'c', 'cut': 'x', 'paste': 'v'}[kind], step.get('modifiers', ['ctrl']))
+            elif kind == 'key':
+                encoded = step['key']
+                key = (keyboard.KeyCode.from_vk(encoded['vk']) if 'vk' in encoded else
+                       keyboard.KeyCode.from_char(encoded['char']) if 'char' in encoded else
+                       getattr(keyboard.Key, encoded['name']))
+                self._shortcut(key, step.get('modifiers', []))
+            context['action_done'] = True
+        if kind in ('copy', 'cut', 'clipboardWait'):
+            context['phase'] = 'clipboard'
+            if not self._wait_clipboard(context.get('baseline', previous_baseline), context):
+                return False
+        context['phase'] = 'done'
+        return self._sleep_interruptible(0)
+
     def _replay_worker(self, take, model, style, total_reps):
-        escape = keyboard.Listener(on_press=lambda key: self.stop_event.set() if key == keyboard.Key.esc else None)
+        self.restart_requested = threading.Event()
+        self.motion_guard = MotionGuard(getattr(self, 'mouse_sensitivity', 'balanced'), display_scale())
+        self.input_last = tuple(self.mouse_ctrl.position)
+        self.resume_position = self.input_last
+        def on_key(key):
+            if key == keyboard.Key.esc:
+                self.stop_event.set()
+                self.pause_event.set()
+            elif key == getattr(keyboard.Key, 'f8', None):
+                if self.state['mode'] == 'paused':
+                    self.pause_event.set()
+                else:
+                    self._request_pause('Paused with F8')
+        escape = keyboard.Listener(on_press=on_key)
+        pointer = mouse.Listener(win32_event_filter=self._pointer_filter)
         try:
             escape.start()
-            if not self._sleep_interruptible(0.65):
-                return
+            pointer.start()
+            pointer.wait()
             sx, sy = self.screen_w / take['screenW'], self.screen_h / take['screenH']
-            for rep in range(1, total_reps + 1):
-                self._set_state(mode='running', status=f'Running · {rep}/{total_reps}', current_rep=rep,
-                                sub='Recorded timing · Escape or move pointer to stop')
-                self.run_counter += 1
-                color = PALETTE[(self.run_counter - 1) % len(PALETTE)]
-                with self.lock:
-                    self.ov_active = []
-                    self.ov_markers = []
-                    self.ov_color = color
-                    self.ov_dashed = style == 'rigid'
-                previous_end = 0
-                previous_action_duration = 0
-                baseline = clipboard_sequence()
-                expected = tuple(self.mouse_ctrl.position)
-                for index, step in enumerate(take['clicks']):
-                    # Preserve application/network waits; movement/action time counts toward the gap.
-                    gap = max(0, (step['t'] - previous_end) / 1000 - previous_action_duration)
-                    self._set_state(sub=f'Step {index + 1}/{len(take["clicks"])} · {step.get("kind") or "click"}')
-                    if not self._sleep_interruptible(gap):
+            rep, index = 1, 0
+            previous_end, previous_duration = 0, 0
+            baseline = clipboard_sequence()
+            context = {'gap_remaining': 0.65}
+            color = PALETTE[self.run_counter % len(PALETTE)]
+            self.run_counter += 1
+            with self.lock:
+                self.ov_active = []
+                self.ov_markers = []
+                self.ov_color = color
+                self.ov_dashed = style == 'rigid'
+            while rep <= total_reps and not self.stop_event.is_set():
+                step = take['clicks'][index]
+                self._set_state(current_rep=rep, total_reps=total_reps, current_step=index + 1,
+                    total_steps=len(take['clicks']), status=f'Running · {rep}/{total_reps}',
+                    sub=f'Step {index + 1}/{len(take["clicks"])} · F8 pauses · Escape stops')
+                started = None
+                try:
+                    context['phase'] = 'gap'
+                    if not self._sleep_interruptible(context.get('gap_remaining', 0)):
                         return
-                    if math.dist(self.mouse_ctrl.position, expected) > 6:
-                        raise RuntimeError('Pointer moved; playback stopped')
-                    if is_own_window(foreground_window()):
-                        raise RuntimeError('Waymark has keyboard focus; restore the target and start again')
+                    context['gap_remaining'] = 0
                     started = time.perf_counter()
-                    kind = step.get('kind') or 'click'
-                    if kind in ('click', 'scroll'):
-                        dst = landing(step, sx, sy, self.screen_w, self.screen_h, style == 'rigid', self._point_inside_self)
-                        if not self._move_pointer(dst, model, style):
-                            return
-                        if not self._sleep_interruptible(0.05):
-                            return
-                        if math.dist(self.mouse_ctrl.position, dst) > 3:
-                            raise RuntimeError('Pointer moved before click')
+                    if not self._execute_step(step, context, model, style, sx, sy, baseline):
+                        return
+                except PlaybackPaused as pause:
+                    if started is not None:
+                        context['elapsed'] = context.get('elapsed', 0) + time.perf_counter() - started
+                    if context['phase'] == 'gap' and pause.remaining is not None:
+                        context['gap_remaining'] = pause.remaining
+                    if not self._wait_for_resume(index, len(take['clicks']), context):
+                        return
+                    if self.restart_requested.is_set():
+                        self.restart_requested.clear()
+                        rep, index, previous_end, previous_duration = 1, 0, 0, 0
                         baseline = clipboard_sequence()
-                        if kind == 'scroll':
-                            self.mouse_ctrl.scroll(step['dx'], step['dy'])
-                        elif step.get('dragEndX') is not None:
-                            end = (step['dragEndX'] * sx, step['dragEndY'] * sy)
-                            if self._point_inside_self(*end):
-                                raise RuntimeError('Waymark covers the drag destination')
-                            button = getattr(mouse.Button, step.get('button', 'left'))
-                            self.mouse_ctrl.press(button)
-                            try:
-                                if not self._move_pointer(end, model, 'rigid', (step.get('endT', step['t'] + 300) - step['t']) / 1000):
-                                    return
-                            finally:
-                                self.mouse_ctrl.release(button)
-                        else:
-                            self.mouse_ctrl.click(getattr(mouse.Button, step.get('button', 'left')), 1)
+                        context = {'gap_remaining': 0}
                         with self.lock:
-                            self.ov_markers.append((*dst, index + 1, color))
-                            self.dirty_overlay = True
-                    elif kind == 'clipboardWait':
-                        if not self._wait_clipboard(baseline):
-                            return
-                    elif kind in ('copy', 'cut', 'paste'):
-                        baseline = clipboard_sequence()
-                        self._shortcut({'copy': 'c', 'cut': 'x', 'paste': 'v'}[kind], step.get('modifiers', ['ctrl']))
-                        if kind != 'paste' and not self._wait_clipboard(baseline):
-                            return
-                    elif kind == 'key':
-                        encoded = step['key']
-                        if 'vk' in encoded:
-                            key = keyboard.KeyCode.from_vk(encoded['vk'])
-                        elif 'char' in encoded:
-                            key = keyboard.KeyCode.from_char(encoded['char'])
-                        else:
-                            key = getattr(keyboard.Key, encoded['name'])
-                        self._shortcut(key, step.get('modifiers', []))
-                    expected = tuple(self.mouse_ctrl.position)
-                    previous_end = step.get('endT', step['t'])
-                    previous_action_duration = max(0, time.perf_counter() - started - (previous_end - step['t']) / 1000)
-                if rep < total_reps and not self._sleep_interruptible(0.5):
-                    return
-            self._set_state(status=f'Done · {total_reps}/{total_reps}', sub='All recorded steps completed')
+                            self.ov_active = []
+                            self.ov_markers = []
+                        continue
+                    continue  # Retry only the unfinished portion; completed input is never repeated.
+                baseline = context.get('baseline', baseline)
+                previous_end = step.get('endT', step['t'])
+                previous_duration = max(0, context.get('elapsed', 0) + time.perf_counter() - started - (previous_end - step['t']) / 1000)
+                with self.lock:
+                    destination = context.get('destination')
+                    if destination:
+                        self.ov_markers.append((*destination, index + 1, color))
+                        self.dirty_overlay = True
+                index += 1
+                if index == len(take['clicks']):
+                    rep += 1
+                    index, previous_end, previous_duration = 0, 0, 0
+                    if rep <= total_reps:
+                        context = {'gap_remaining': 0.5}
+                else:
+                    context = {'gap_remaining': max(0, (take['clicks'][index]['t'] - previous_end) / 1000 - previous_duration)}
+            if not self.stop_event.is_set():
+                self._set_state(status=f'Done · {total_reps}/{total_reps}', sub='All recorded steps completed')
         except Exception as exc:
             self._set_state(status='Stopped', sub=str(exc))
         finally:
             escape.stop()
+            pointer.stop()
             with self.lock:
                 self.ov_cursor = None
                 self.dirty_overlay = True
-                self.state['mode'] = 'idle'
+                self.state.update(mode='idle', retry_step=False)
                 if self.stop_event.is_set():
                     self.state.update(status='Stopped', sub='Playback stopped; held inputs released')
 
@@ -957,6 +1156,9 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
         self.recording = False
         if self.keyboard_listener is not None:
             self.keyboard_listener.stop()
+        button = getattr(self, 'held_button', None)
+        if button is not None:
+            self._post_button(button, False)
         self.root.destroy()
 
     def run(self):

@@ -73,7 +73,7 @@ class ReplayChecks(unittest.TestCase):
         # Load the real controller without input hooks or a desktop dependency.
         cls.temp = tempfile.TemporaryDirectory()
         fake = types.ModuleType('pynput')
-        fake.mouse = types.SimpleNamespace(Button=Enum('Button', 'left right middle'))
+        fake.mouse = types.SimpleNamespace(Button=Enum('Button', 'left right middle'), Listener=Mock())
         fake.keyboard = types.SimpleNamespace(Key=types.SimpleNamespace(ctrl='ctrl', esc='esc'),
                                              Listener=Mock(), KeyCode=Mock())
         # Controller tests exercise input/state logic without importing native Tk.
@@ -91,6 +91,10 @@ class ReplayChecks(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('waymark_controller_test', 'windows/waymark.py')
         cls.module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.module)
+        for name in ('post_pointer', 'post_button', 'post_scroll'):
+            native_patch = patch.object(cls.module, name, return_value=False)
+            native_patch.start()
+            cls.patches.append(native_patch)
 
     @classmethod
     def tearDownClass(cls):
@@ -147,6 +151,120 @@ class ReplayChecks(unittest.TestCase):
             with patch.object(transfer.filedialog, 'asksaveasfilename', return_value=str(exported)):
                 app.on_export_flow(profile=first)
             self.assertEqual(read_flow(exported), (first['name'], first['take'], first['model']))
+
+    def test_pause_after_click_does_not_click_again(self):
+        app = self.app()
+        original_execute = app._execute_step
+        paused = []
+        def execute(step, context, *args):
+            result = original_execute(step, context, *args)
+            if not paused:
+                paused.append(True)
+                app.pause_event.clear()
+                raise self.module.PlaybackPaused()
+            return result
+        app._execute_step = execute
+        def resume(*args):
+            app.pause_event.set()
+            return True
+        app._wait_for_resume = Mock(side_effect=resume)
+        with patch.object(self.module, 'is_own_window', return_value=False):
+            app._replay_worker(take(), {}, 'rigid', 1)
+        app.mouse_ctrl.click.assert_called_once()
+        app._wait_for_resume.assert_called_once()
+        self.assertEqual(app.state['status'], 'Done · 1/1')
+
+    def test_pause_while_waiting_for_cut_does_not_repeat_cut(self):
+        app = self.app()
+        app._shortcut = Mock()
+        calls = []
+        def clipboard(baseline, context):
+            if not calls:
+                calls.append(True)
+                app.pause_event.clear()
+                raise self.module.PlaybackPaused()
+            return True
+        app._wait_clipboard = clipboard
+        def resume(*args):
+            app.pause_event.set()
+            return True
+        app._wait_for_resume = Mock(side_effect=resume)
+        with patch.object(self.module, 'is_own_window', return_value=False):
+            app._replay_worker(take([dict(x=100, y=200, t=0, kind='cut')]), {}, 'rigid', 1)
+        app._shortcut.assert_called_once_with('x', ['ctrl'])
+        self.assertEqual(app.state['status'], 'Done · 1/1')
+
+    def test_drag_pause_releases_before_explicit_retry(self):
+        app = self.app()
+        app._move_pointer = Mock(side_effect=[True, self.module.PlaybackPaused(), True, True])
+        def resume(index, total, context):
+            self.assertTrue(context['retry_drag'])
+            app.mouse_ctrl.release.assert_called_once()
+            app.pause_event.set()
+            return True
+        app._wait_for_resume = Mock(side_effect=resume)
+        with patch.object(self.module, 'is_own_window', return_value=False):
+            app._replay_worker(take([dict(x=100, y=200, t=0, dragEndX=300, dragEndY=400)]), {}, 'rigid', 1)
+        self.assertEqual(app.mouse_ctrl.press.call_count, 2)
+        self.assertEqual(app.mouse_ctrl.release.call_count, 2)
+        self.assertEqual(app.state['status'], 'Done · 1/1')
+
+    def test_input_filter_ignores_tagged_own_input(self):
+        app = self.app()
+        app.motion_guard = self.module.MotionGuard()
+        app.input_last = (100, 200)
+        data = types.SimpleNamespace(pt=types.SimpleNamespace(x=600, y=400), flags=1,
+                                     dwExtraInfo=self.module.WAYMARK_INPUT_TAG)
+        self.assertTrue(app._pointer_filter(0x0200, data))
+        self.assertEqual(app.state['mode'], 'running')
+        data.flags, data.dwExtraInfo = 0, 0
+        app._pointer_filter(0x0201, data)
+        self.assertEqual(app.state['mode'], 'paused')
+        self.assertFalse(app.pause_event.is_set())
+
+    def test_resume_restores_pointer_and_counts_down_without_clicking(self):
+        app = self.app()
+        app.state.update(mode='paused', current_rep=1, total_reps=1)
+        app.motion_guard = self.module.MotionGuard()
+        app.resume_position = (120, 220)
+        app.playback_window = 123
+        app.playback_speed = 1.5
+        with patch.object(self.module, 'activate') as activate:
+            self.assertTrue(app._wait_for_resume(2, 8, {}))
+        activate.assert_called_once_with(123)
+        self.assertEqual(app.mouse_ctrl.position, (120, 220))
+        app.mouse_ctrl.click.assert_not_called()
+        self.assertEqual([call.args[0] for call in app._sleep_interruptible.call_args_list], [1, 1, 1])
+        self.assertEqual(app.state['mode'], 'running')
+
+    def test_explicit_restart_replays_from_first_step(self):
+        app = self.app()
+        original_execute = app._execute_step
+        paused = []
+        def execute(step, context, *args):
+            result = original_execute(step, context, *args)
+            if not paused:
+                paused.append(True)
+                raise self.module.PlaybackPaused()
+            return result
+        app._execute_step = execute
+        def restart(*args):
+            app.restart_requested.set()
+            app.pause_event.set()
+            return True
+        app._wait_for_resume = Mock(side_effect=restart)
+        with patch.object(self.module, 'is_own_window', return_value=False):
+            app._replay_worker(take([dict(x=100, y=200, t=0), dict(x=100, y=200, t=1000)]), {}, 'rigid', 1)
+        self.assertEqual(app.mouse_ctrl.click.call_count, 3)
+        self.assertEqual(app.state['status'], 'Done · 1/1')
+
+    def test_stop_while_paused_does_not_restore_or_resume(self):
+        app = self.app()
+        app.stop_event.set()
+        with patch.object(self.module, 'activate') as activate:
+            self.assertFalse(app._wait_for_resume(0, 1, {}))
+        activate.assert_not_called()
+        app.mouse_ctrl.click.assert_not_called()
 
     def test_record_keyboard_shortcuts_and_right_click(self):
         app = self.app()
