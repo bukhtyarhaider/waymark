@@ -61,9 +61,17 @@ class _Input(ctypes.Structure):
     _fields_ = [('type', ctypes.c_uint32), ('data', _InputUnion)]
 
 
+_input_library = None
+
+
 def _send_mouse(flags, x=0, y=0, data=0):
     event = _Input(0, _InputUnion(mi=_MouseInput(x, y, data & 0xFFFFFFFF, flags, 0, WAYMARK_INPUT_TAG)))
-    send = ctypes.windll.user32.SendInput
+    # ctypes.windll caches shared function objects. Mutating its SendInput
+    # prototype would break pynput's keyboard INPUT type in this same process.
+    global _input_library
+    if _input_library is None:
+        _input_library = ctypes.WinDLL('user32', use_last_error=True)
+    send = _input_library.SendInput
     send.argtypes = [ctypes.c_uint32, ctypes.POINTER(_Input), ctypes.c_int]
     send.restype = ctypes.c_uint32
     if send(1, ctypes.byref(event), ctypes.sizeof(_Input)) != 1:
