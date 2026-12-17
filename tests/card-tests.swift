@@ -1,0 +1,74 @@
+import Cocoa
+
+// App-local events only. No global event tap, replay or profile writes.
+func check(_ result: Bool, line: Int = #line) {
+  if !result {
+    print("Window check failed at line", line)
+    exit(1)
+  }
+}
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+let controller = AppController()
+controller.setupOverlay()
+controller.setupPanel()
+controller.updateUI()
+controller.onToggleCollapse()
+let panel = controller.panel!
+let original = panel.frame
+check(original.size == controller.miniBox.frame.size)
+
+func event(_ type: NSEvent.EventType, _ point: CGPoint, in window: NSWindow) -> NSEvent {
+  NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 1,
+                     windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+                     clickCount: 1, pressure: 1)!
+}
+let start = CGPoint(x: 90, y: 20)
+app.postEvent(event(.leftMouseUp, start, in: panel), atStart: true)
+app.postEvent(event(.leftMouseDragged, CGPoint(x: 40, y: 40), in: panel), atStart: true)
+controller.miniBtn.mouseDown(with: event(.leftMouseDown, start, in: panel))
+check(controller.collapsed && panel.frame.minX == original.minX - 50)
+app.postEvent(event(.leftMouseUp, start, in: panel), atStart: true)
+controller.miniBtn.mouseDown(with: event(.leftMouseDown, start, in: panel))
+check(!controller.collapsed)
+
+let bounds = controller.overlayView.bounds
+let box = CGRect(x: 200, y: 150, width: 140, height: 60)
+let area = MarkedArea(visible: box, scale: CGSize(width: 1, height: 1))
+let click = RecordedClick(x: 270, y: 180, t: 0, relX: 0, relY: 0, rectW: 0, rectH: 0, markedArea: area)
+controller.take = DesktopTake(schema: "test", recordedAt: "", platform: "", appName: "",
+                              screenW: bounds.width, screenH: bounds.height, points: [], clicks: [click, click])
+controller.showReview(at: 1)
+let control = controller.areaViewMode!
+func select(_ mode: Int) {
+  control.selectedSegment = mode
+  control.sendAction(control.action, to: control.target)
+}
+select(1)
+check(controller.overlayWin.ignoresMouseEvents)
+check(controller.overlayView.reviewBoxes.count == 2)
+print("Overlay, markers, card and editor levels", controller.overlayWin.level.rawValue,
+      controller.reviewPins[0].level.rawValue, panel.level.rawValue, controller.areaReview!.level.rawValue)
+check(controller.reviewPins.allSatisfy { $0.level < panel.level && $0.isVisible })
+check(controller.areaReview!.level > panel.level)
+check(controller.areaEdges.count == 4)
+let middle = controller.overlayWin.convertPoint(toScreen: controller.overlayView.convert(CGPoint(x: 270, y: 180), to: nil))
+check(controller.areaEdges.allSatisfy { $0.isVisible && !$0.frame.contains(middle) })
+let edge = controller.areaEdges[0]
+edge.sendEvent(event(.leftMouseDown, CGPoint(x: 50, y: 2), in: edge))
+edge.sendEvent(event(.leftMouseUp, CGPoint(x: 70, y: 2), in: edge))
+check(controller.areaDraft!.clicks[1].markedArea?.selection.rect.minX == 220)
+check(controller.areaDraft!.clicks[0].markedArea?.selection.rect == box)
+controller.areaUndoButton.performClick(nil)
+select(2)
+check(!controller.overlayWin.isVisible)
+check(controller.areaEdges.allSatisfy { !$0.isVisible })
+check(controller.reviewPins.allSatisfy { !$0.isVisible })
+controller.areaMarkButton.performClick(nil)
+check(!controller.overlayWin.ignoresMouseEvents)
+controller.areaMarkButton.performClick(nil)
+check(controller.overlayWin.ignoresMouseEvents)
+check(controller.areaUndo.isEmpty)
+controller.areaDoneButton.performClick(nil)
+check(controller.areaDraft == nil && panel.isVisible)
+print("Compact player and area editor passed.")
