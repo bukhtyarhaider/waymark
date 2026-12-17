@@ -63,8 +63,9 @@ def macos(release, work):
 def windows_kit(release):
     archive = OUT / f"Waymark-{release}-Windows-build-kit.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as kit:
-        for name in ("build.py", "Build-Windows.bat", "VERSION", "windows/requirements.txt",
-                     "windows/motion.py", "windows/waymark.py"):
+        for name in ("build.py", "Build-Windows.bat", "VERSION", "README.md", "windows/requirements.txt",
+                     "windows/motion.py", "windows/waymark.py", "windows/workflows.py",
+                     "windows/library.py", "windows/native.py", "windows/smoke.py"):
             kit.write(ROOT / name, "Waymark/" + name)
     print(archive)
 
@@ -93,7 +94,7 @@ def windows(release, work):
         "--distpath", work, "--version-file", metadata, "--add-data", f"{VERSION_FILE};.",
         "--collect-submodules", "pynput", ROOT / "windows" / "waymark.py")
     exe = OUT / (name + ".exe")
-    subprocess.run([work / exe.name, "--smoke-test"], check=True, timeout=60,
+    subprocess.run([work / exe.name, "--smoke-test"], check=True, timeout=90,
                    env={**os.environ, "LOCALAPPDATA": str(work / "test-data")})
     (work / exe.name).replace(exe)
     print(exe)
