@@ -64,8 +64,8 @@ class _Input(ctypes.Structure):
 _input_library = None
 
 
-def _send_mouse(flags, x=0, y=0, data=0):
-    event = _Input(0, _InputUnion(mi=_MouseInput(x, y, data & 0xFFFFFFFF, flags, 0, WAYMARK_INPUT_TAG)))
+def _send_mouse(flags, x=0, y=0, data=0, tag=WAYMARK_INPUT_TAG):
+    event = _Input(0, _InputUnion(mi=_MouseInput(x, y, data & 0xFFFFFFFF, flags, 0, tag)))
     # ctypes.windll caches shared function objects. Mutating its SendInput
     # prototype would break pynput's keyboard INPUT type in this same process.
     global _input_library
@@ -78,14 +78,14 @@ def _send_mouse(flags, x=0, y=0, data=0):
         raise RuntimeError('Windows did not accept pointer input; check the target app permissions')
 
 
-def post_pointer(point):
+def post_pointer(point, tag=WAYMARK_INPUT_TAG):
     if sys.platform != 'win32':
         return False
     metrics = ctypes.windll.user32.GetSystemMetrics
     left, top, width, height = (metrics(i) for i in (76, 77, 78, 79))
     x = round((point[0] - left) * 65535 / max(1, width - 1))
     y = round((point[1] - top) * 65535 / max(1, height - 1))
-    _send_mouse(0x0001 | 0x8000 | 0x4000, max(0, min(65535, x)), max(0, min(65535, y)))
+    _send_mouse(0x0001 | 0x8000 | 0x4000, max(0, min(65535, x)), max(0, min(65535, y)), tag=tag)
     return True
 
 

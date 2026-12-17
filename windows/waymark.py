@@ -856,8 +856,13 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
         point = (data.pt.x, data.pt.y)
         previous = self.input_last
         self.input_last = point
+        stats = getattr(self, 'input_stats', None)
         if data.flags & 1 and int(data.dwExtraInfo or 0) == WAYMARK_INPUT_TAG:
+            if stats is not None:
+                stats['own'] += 1
             return True
+        if stats is not None:
+            stats['external'] += 1
         if self.state['mode'] not in ('running', 'resuming'):
             return True
         if self._point_inside_self(*point):
@@ -1028,6 +1033,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
     def _replay_worker(self, take, model, style, total_reps):
         self.restart_requested = threading.Event()
         self.motion_guard = MotionGuard(getattr(self, 'mouse_sensitivity', 'balanced'), display_scale())
+        self.input_stats = {'own': 0, 'external': 0}
         self.input_last = tuple(self.mouse_ctrl.position)
         self.resume_position = self.input_last
         def on_key(key):

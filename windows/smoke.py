@@ -142,6 +142,7 @@ def run(app):
             app.stop_event.clear()
             app.pause_event.set()
             app._set_state(mode='running')
+            app.ov_active = []
             worker = threading.Thread(target=app._replay_worker, args=(app.take, app.model, 'smarter', 1), daemon=True)
             worker.start()
             deadline = time.monotonic() + 8
@@ -149,19 +150,22 @@ def run(app):
                 pump(0.01)
             if len(app.ov_active) < 2:
                 raise RuntimeError('Smart playback did not start moving')
+            from native import post_pointer
             x, y = app.mouse_ctrl.position
-            app.mouse_ctrl.position = (x + 2, y + 1)
+            post_pointer((x + 2, y + 1), tag=0)
             pump(0.035)
+            if app.input_stats['external'] == 0:
+                raise RuntimeError(f'External mouse test event was not delivered: {app.input_stats}')
             if app.state['mode'] == 'paused':
                 raise RuntimeError('Small pointer jitter incorrectly paused playback')
             for _ in range(8):
                 if app.state['mode'] == 'paused':
                     break
                 x, y = app.mouse_ctrl.position
-                app.mouse_ctrl.position = (x + 10, y)
+                post_pointer((x + 10, y), tag=0)
                 pump(0.04)
             if app.state['mode'] != 'paused':
-                raise RuntimeError('External pointer movement did not pause playback')
+                raise RuntimeError(f'External pointer movement did not pause playback: {app.state}; events={app.input_stats}')
             pump(0.1)
             app.on_run_or_pause()
             deadline = time.monotonic() + 25
