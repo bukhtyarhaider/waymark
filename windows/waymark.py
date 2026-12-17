@@ -1173,9 +1173,16 @@ if __name__ == "__main__":
     app = WaymarkFloatingApp()
     if "--smoke-test" in sys.argv:
         from smoke import run
+        exit_code = 0
         try:
             run(app)
+        except Exception:
+            import traceback
+            exit_code = 1
+            if os.environ.get('WAYMARK_SMOKE_LOG'):
+                with open(os.environ['WAYMARK_SMOKE_LOG'], 'w', encoding='utf-8') as log:
+                    log.write(traceback.format_exc())
         finally:
             app.on_close()
-        sys.exit(0)
+        sys.exit(exit_code)
     app.run()
