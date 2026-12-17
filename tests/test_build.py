@@ -27,7 +27,7 @@ class DesktopChecks(TestCase):
                 self.assertEqual(kit.read("Waymark/VERSION").decode().strip(), build.version())
                 self.assertIn("Waymark/Build-Windows.bat", kit.namelist())
                 self.assertFalse(any(path.endswith(".json") for path in kit.namelist()))
-                for name in ["waymark", "motion"]:
+                for name in ["waymark", "motion", "workflows", "native", "library", "smoke"]:
                     path = f"Waymark/windows/{name}.py"
                     compile(kit.read(path), path, "exec")
 

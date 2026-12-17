@@ -24,7 +24,7 @@ Run commands from the repository root. Builds write to `build/` and leave the in
 
 1. On Windows 10 or 11, install 64-bit Python 3.12 with Tkinter, pip, and the Python launcher.
 2. Open the repository or extract `Waymark-1.0.0-Windows-build-kit.zip` and open its **Waymark** folder.
-3. Double-click **Build-Windows.bat**. The first build needs internet access for the dependencies in [windows/requirements.txt](windows/requirements.txt). It creates an isolated environment in `build/.venv`, packages the app, and briefly opens a test window.
+3. Double-click **Build-Windows.bat**. The first build needs internet access for the dependencies in [windows/requirements.txt](windows/requirements.txt). It creates an isolated environment in `build/.venv`, packages the app, and opens disposable windows to check native keyboard recording, copy/paste, replay, Library and Areas. A failed check prevents the new executable from being published to `build/`.
 4. Run `build/Waymark-1.0.0-Windows.exe`. You can copy this standalone file to another Windows PC without installing Python there.
 
 The Windows kit contains the build files. The EXE is compiled on Windows. On Windows without the Python launcher, use `python build.py windows`.
@@ -52,7 +52,17 @@ For a future major release, first create a separate branch, for example `git swi
 3. Restore the target window and choose **Start**. Move the pointer to interrupt playback or use **Stop**.
 4. Choose **−** in the header to minimize. Drag the compact status text to move it. Click the text to expand. On Mac, the separate playback button stays usable.
 
-Both platforms record pointer movement and left clicks, replay workflows, and display trails. Windows saves the latest take and supports loading click-only JSON. The Mac app also supports drag gestures, clipboard actions, the profile Library, playback speed, and area editing. Record workflows on the platform where they will run.
+Both platforms support saved profiles, click areas, drag gestures, clipboard actions, workflow playback and trails. Windows also records keyboard taps, shortcuts, right/middle clicks and scrolling. The Mac app also provides Accessibility target matching, playback speed controls and its on-screen area review tools. Record workflows on the platform where they will run; Windows rejects Mac takes rather than replaying Mac shortcuts or targets incorrectly.
+
+### Windows profiles, areas and steps (1.1.0)
+
+- Choose **Record**, perform the task, then **Done**. Enter a profile name to keep it in **Library**, or cancel to retain just the latest take. **Save profile** creates a named copy. **Library** loads, renames and deletes saved profiles.
+- Open **Steps / Areas** to inspect the numbered actions and their times. Select a click and choose **Mark / redraw area**, then drag a safe rectangle on the primary display. Escape cancels drawing. **Remove area**, **Undo**, **Save changes** and **Cancel** apply to the edit session. Saving updates the loaded profile and latest take; a new recording needs **Save profile** to keep it in Library.
+- Record **Ctrl+C**, **Ctrl+X**, **Ctrl+V**, typing, Tab, Enter and other keyboard shortcuts in the target app. Playback copies fresh data from the source and pastes the current clipboard. A recorded copy button creates a clipboard checkpoint. A copy that does not change the clipboard stops playback after five seconds instead of silently pasting stale data.
+- Playback preserves the recorded gaps between actions. Unmarked clicks use their exact position; only explicitly marked areas allow different landing points. Repeat defaults to **1×**. Escape stops playback, and held drag buttons and shortcut modifiers are released when playback is interrupted.
+- Windows profiles live in `%LOCALAPPDATA%\Waymark\profiles\`. Existing click-only Windows takes remain loadable. Keep the target app and controls in the same positions, on the primary display, and move the Waymark card away from targets. Areas scale with screen size; they do not follow moving windows.
+
+Windows stores keyboard input in local profile files, including typed text. Avoid recording passwords or other private text. This version records key taps and click/drag actions, rather than arbitrary simultaneous held-key gestures or IME composition.
 
 ### Mac click areas
 

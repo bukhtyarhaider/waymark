@@ -1,0 +1,129 @@
+"""Packaged Windows smoke check against a separate, disposable Tk target."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import tkinter as tk
+from workflows import atomic_json
+from native import activate, foreground_window
+
+
+def input_fixture(folder):
+    folder = Path(folder)
+    root = tk.Tk()
+    root.title('Waymark input test · temporary')
+    root.geometry('550x200+40+40')
+    source = tk.Entry(root)
+    source.pack(fill='x', padx=30, pady=25)
+    source.insert(0, 'Waymark clipboard test')
+    destination = tk.Entry(root)
+    destination.pack(fill='x', padx=30, pady=10)
+    root.update()
+    root.focus_force()
+    source.focus_set()
+    root.update()
+    atomic_json(folder / 'ready.json', dict(hwnd=foreground_window(),
+                source=[source.winfo_rootx() + 60, source.winfo_rooty() + 10],
+                destination=[destination.winfo_rootx() + 60, destination.winfo_rooty() + 10]))
+
+    def tick():
+        if (folder / 'reset').exists():
+            (folder / 'reset').unlink()
+            destination.delete(0, 'end')
+        atomic_json(folder / 'result.json', dict(text=destination.get()))
+        root.after(30, tick)
+    tick()
+    root.mainloop()
+
+
+def run(app):
+    from pynput import keyboard, mouse
+    app.toggle_collapse()
+    app.toggle_collapse()
+    app.root.update()
+    if not app.overlay.enabled:
+        raise RuntimeError('Windows click-through overlay is unavailable')
+    app.on_save_profile = lambda: None
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder)
+        command = [sys.executable] if getattr(sys, 'frozen', False) else [sys.executable, os.path.abspath(sys.argv[0])]
+        child = subprocess.Popen(command + ['--input-fixture', str(folder)])
+        try:
+            def pump(seconds):
+                end = time.monotonic() + seconds
+                while time.monotonic() < end:
+                    app.root.update()
+                    time.sleep(0.01)
+
+            def read(name):
+                path = folder / name
+                return json.loads(path.read_text()) if path.exists() else None
+
+            deadline = time.monotonic() + 10
+            while not (folder / 'ready.json').exists():
+                if time.monotonic() > deadline or child.poll() is not None:
+                    raise RuntimeError('Input fixture did not start')
+                pump(0.05)
+            target = read('ready.json')
+            activate(target['hwnd'])
+            pump(0.15)
+            app._start_recording()
+            app.mouse_ctrl.position = target['source']
+            app.mouse_ctrl.click(mouse.Button.left)
+            pump(0.15)
+            with app.keyboard_ctrl.pressed(keyboard.Key.ctrl):
+                app.keyboard_ctrl.tap('a')
+            pump(0.1)
+            with app.keyboard_ctrl.pressed(keyboard.Key.ctrl):
+                app.keyboard_ctrl.tap('c')
+            pump(0.25)
+            app.mouse_ctrl.position = target['destination']
+            app.mouse_ctrl.click(mouse.Button.left)
+            pump(0.15)
+            with app.keyboard_ctrl.pressed(keyboard.Key.ctrl):
+                app.keyboard_ctrl.tap('v')
+            pump(0.25)
+            app.keyboard_ctrl.tap(keyboard.Key.tab)
+            pump(0.1)
+            app._stop_recording()
+            kinds = [step.get('kind') for step in app.take['clicks']]
+            if not all(kind in kinds for kind in ['click', 'key', 'copy', 'paste']):
+                raise RuntimeError(f'Input recording missed actions: {kinds}')
+            if read('result.json')['text'] != 'Waymark clipboard test':
+                raise RuntimeError('Native clipboard recording fixture failed')
+            profile = app.profiles.save('Smoke test', app.take, app.model)
+            assert any(p['id'] == profile['id'] for p in app.profiles.list()[0])
+            for command in [app.on_library, app.on_steps]:
+                command()
+                app.root.update()
+                for widget in app.root.winfo_children():
+                    if isinstance(widget, tk.Toplevel) and widget is not app.overlay.win:
+                        widget.destroy()
+            (folder / 'reset').touch()
+            pump(0.15)
+            activate(target['hwnd'])
+            app.stop_event.clear()
+            app.pause_event.set()
+            app._set_state(mode='running')
+            worker = threading.Thread(target=app._replay_worker, args=(app.take, app.model, 'rigid', 1))
+            worker.start()
+            deadline = time.monotonic() + 20
+            while worker.is_alive() and time.monotonic() < deadline:
+                pump(0.05)
+            if worker.is_alive():
+                app.stop_event.set()
+                app.pause_event.set()
+                worker.join(timeout=5)
+                raise RuntimeError('Native replay timed out')
+            pump(0.15)
+            if app.state['status'] != 'Done · 1/1' or read('result.json')['text'] != 'Waymark clipboard test':
+                raise RuntimeError(f'Native replay failed: {app.state}')
+            app.profiles.delete(profile['id'])
+            print('Windows native record/copy/paste/replay and Library/Areas checks passed', flush=True)
+        finally:
+            child.terminate()
+            child.wait(timeout=5)
