@@ -9,7 +9,7 @@ Run commands from the repository root. Builds write to `build/` and leave the in
 | Goal | Double-click | Terminal |
 | --- | --- | --- |
 | Mac app on a Mac | [Build-Mac.command](Build-Mac.command) | `python3 build.py mac` |
-| Windows executable on Windows | [Build-Windows.bat](Build-Windows.bat) | `py -3 build.py windows` |
+| Windows installer on Windows | [Build-Windows.bat](Build-Windows.bat) | `py -3 build.py windows` |
 | Mac app and Windows build kit on a Mac | | `python3 build.py` |
 
 ### Mac
@@ -22,16 +22,22 @@ Run commands from the repository root. Builds write to `build/` and leave the in
 
 ### Windows
 
-1. On Windows 10 or 11, install 64-bit Python 3.12 with Tkinter, pip, and the Python launcher.
-2. Open the repository or extract `Waymark-1.0.0-Windows-build-kit.zip` and open its **Waymark** folder.
-3. Double-click **Build-Windows.bat**. The first build needs internet access for the dependencies in [windows/requirements.txt](windows/requirements.txt). It creates an isolated environment in `build/.venv`, packages the app, and opens disposable windows to check native keyboard recording, copy/paste, replay, Library and Areas. A failed check prevents the new executable from being published to `build/`.
-4. Run `build/Waymark-1.0.0-Windows.exe`. You can copy this standalone file to another Windows PC without installing Python there.
+For end users, run **Waymark-<version>-Windows-Setup.exe**. Setup installs the app under `%LOCALAPPDATA%\Programs\Waymark`, adds a Start Menu shortcut, offers a desktop shortcut, and registers an uninstaller in Windows Settings. Python is not required on the destination PC. Uninstalling preserves recordings and profiles in `%LOCALAPPDATA%\Waymark`.
 
-The Windows kit contains the build files. The EXE is compiled on Windows. On Windows without the Python launcher, use `python build.py windows`.
+To build it yourself:
+
+1. Install 64-bit Python 3.12 with Tkinter, pip and the Python launcher, plus [Inno Setup 6](https://jrsoftware.org/isinfo.php).
+2. Open this repository or extract the Windows build kit and open its **Waymark** folder.
+3. Run **Build-Windows.bat**. The build installs pinned dependencies into `build/.venv`, packages the app as a directory, scans the payload and installer with Microsoft Defender, and tests installation, native recording/copy/paste/playback, and uninstallation with profile preservation.
+4. A successful build produces `build/Waymark-<version>-Windows-Setup.exe` and its SHA-256 checksum. Defender must be available with current signatures. Scan failures, detections and unavailable protection block distribution.
+
+The build kit contains source, not an installer. Compile it on Windows. Without the Python launcher use `python build.py windows`.
+
+The earlier 1.1.0 portable EXE was reported as `Trojan:Win32/Bearfoos.B!ml` on a user's Windows device. That report is unresolved; do not restore or allowlist that file. Packaging changes and a clean scan do not establish that every Defender version will accept a build. Report suspected incorrect detections through [Microsoft's submission portal](https://www.microsoft.com/en-us/wdsi/filesubmission). Builds remain unsigned until a trusted Windows code-signing identity is configured.
 
 ### Build both native apps with GitHub Actions
 
-Once [the workflow](.github/workflows/desktop.yml) is on your repository's default branch, pushes to `main` or manual runs from `main` (**Actions → Build Waymark → Run workflow**) build both **Waymark-macOS** and **Waymark-Windows** on separate Mac and Windows runners and automatically publish or update the `v<VERSION>` GitHub Release with `Waymark-<version>-macOS-<arch>.zip` and `Waymark-<version>-Windows.exe` attached. Pull request runs and manual runs from other branches only verify checks and upload workflow artifacts. Tag pushes do not trigger this workflow.
+Once [the workflow](.github/workflows/desktop.yml) is on your repository's default branch, pushes to `main` or manual runs from `main` (**Actions → Build Waymark → Run workflow**) build both **Waymark-macOS** and **Waymark-Windows** on separate Mac and Windows runners and automatically publish or update the `v<VERSION>` GitHub Release with `Waymark-<version>-macOS-<arch>.zip` and `Waymark-<version>-Windows-Setup.exe` and its checksum attached. Pull request runs and manual runs from other branches only verify checks and upload workflow artifacts. Tag pushes do not trigger this workflow.
 
 ## Versions
 

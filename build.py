@@ -1,5 +1,6 @@
 """Build Waymark without modifying installed applications or user data."""
 import argparse
+import hashlib
 import os
 import platform
 import plistlib
@@ -65,7 +66,8 @@ def windows_kit(release):
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as kit:
         for name in ("build.py", "Build-Windows.bat", "VERSION", "README.md", "windows/requirements.txt",
                      "windows/motion.py", "windows/waymark.py", "windows/workflows.py",
-                     "windows/library.py", "windows/native.py", "windows/smoke.py"):
+                     "windows/library.py", "windows/native.py", "windows/smoke.py",
+                     "windows/installer.iss", "windows/scan.ps1"):
             kit.write(ROOT / name, "Waymark/" + name)
     print(archive)
 
@@ -88,16 +90,39 @@ def windows(release, work):
         StringStruct('ProductName','Waymark'), StringStruct('FileVersion','{release}'),
         StringStruct('ProductVersion','{release}')])]),
         VarFileInfo([VarStruct('Translation',[1033,1200])])])""", encoding="utf-8")
-    name = f"Waymark-{release}-Windows"
-    run(python, "-m", "PyInstaller", "--noconfirm", "--onefile", "--windowed",
+    name = "Waymark"
+    run(python, "-m", "PyInstaller", "--noconfirm", "--onedir", "--noupx", "--windowed",
         "--name", name, "--specpath", work, "--workpath", work / "cache",
         "--distpath", work, "--version-file", metadata, "--add-data", f"{VERSION_FILE};.",
         "--collect-submodules", "pynput", ROOT / "windows" / "waymark.py")
-    exe = OUT / (name + ".exe")
-    subprocess.run([work / exe.name, "--smoke-test"], check=True, timeout=90,
-                   env={**os.environ, "LOCALAPPDATA": str(work / "test-data")})
-    (work / exe.name).replace(exe)
-    print(exe)
+    payload = work / name
+    scan = ["powershell.exe", "-NoProfile", "-File", ROOT / "windows" / "scan.ps1", "-ScanPath"]
+    run(*scan, payload)
+    compiler = shutil.which("ISCC.exe") or Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Inno Setup 6" / "ISCC.exe"
+    if not Path(compiler).is_file():
+        raise SystemExit("Install Inno Setup 6 from https://jrsoftware.org/isinfo.php and rebuild.")
+    run(compiler, f"/DReleaseVersion={release}", f"/DPayloadDir={payload}",
+        f"/DInstallerDir={work}", ROOT / "windows" / "installer.iss")
+    installer = work / f"Waymark-{release}-Windows-Setup.exe"
+    run(*scan, installer)
+    installed = work / "test-install"
+    subprocess.run([installer, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-",
+                    f"/DIR={installed}", f"/LOG={work / 'install.log'}"], check=True, timeout=90)
+    test_data = work / "test-data"
+    sentinel = test_data / "Waymark" / "profiles" / "preserve.txt"
+    sentinel.parent.mkdir(parents=True, exist_ok=True)
+    sentinel.write_text("preserve user profiles", encoding="utf-8")
+    subprocess.run([installed / "Waymark.exe", "--smoke-test"], check=True, timeout=90,
+                   env={**os.environ, "LOCALAPPDATA": str(test_data)})
+    subprocess.run([installed / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
+                   check=True, timeout=90)
+    if (installed / "Waymark.exe").exists() or not sentinel.exists():
+        raise SystemExit("Uninstall check failed: app removal or profile preservation failed.")
+    destination = OUT / installer.name
+    installer.replace(destination)
+    checksum = hashlib.sha256(destination.read_bytes()).hexdigest()
+    (OUT / f"{destination.stem}-SHA256.txt").write_text(f"{checksum}  {destination.name}\n", encoding="ascii")
+    print(destination)
 
 
 def check(work):

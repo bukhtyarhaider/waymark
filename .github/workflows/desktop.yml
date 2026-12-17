@@ -51,14 +51,16 @@ jobs:
       - name: Run checks
         run: python build.py check
 
-      - name: Build Windows executable
+      - name: Build, scan and test Windows installer
         run: python build.py windows
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
           name: Waymark-Windows
-          path: build/Waymark-*-Windows.exe
+          path: |
+            build/Waymark-*-Windows-Setup.exe
+            build/Waymark-*-Windows-Setup-SHA256.txt
           if-no-files-found: error
 
   release:
@@ -90,4 +92,4 @@ jobs:
           generate_release_notes: true
           files: |
             dist/Waymark-macOS/*.zip
-            dist/Waymark-Windows/*.exe
+            dist/Waymark-Windows/*
