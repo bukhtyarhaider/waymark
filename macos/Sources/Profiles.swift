@@ -37,7 +37,9 @@ extension AppController {
           filter.activeID = self.activeProfileId
           filter.selection = nil
         }
-      }, dismiss: { [weak library] in library?.close() })
+      }, dismiss: { [weak library] in library?.close() },
+      importFlow: { [weak self, weak library] in library?.close(); self?.onImportFlow() },
+      exportFlow: { [weak self] profile in self?.exportFlow(profile) })
     library.contentView = NSHostingView(rootView: view)
     libraryWindow = library
     library.center()

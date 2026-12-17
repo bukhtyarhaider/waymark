@@ -19,6 +19,8 @@ struct WorkflowLibrary: View {
   let open: (SavedProfile, LibraryAction) -> Void
   let delete: (SavedProfile) -> Void
   let dismiss: () -> Void
+  let importFlow: () -> Void
+  let exportFlow: (SavedProfile) -> Void
 
   private var matches: [SavedProfile] {
     let query = filter.search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -39,6 +41,7 @@ struct WorkflowLibrary: View {
               .font(.caption).opacity(0.8)
           }.padding(.vertical, 5).tag(profile.id)
         }.listStyle(SidebarListStyle())
+        Button("Import flow…", action: importFlow)
       }.padding(16).frame(width: 224).background(Color(NSColor.controlBackgroundColor))
       Divider()
       if let profile = selected {
@@ -85,6 +88,7 @@ struct WorkflowLibrary: View {
       Divider()
       HStack {
         Button("Close", action: dismiss).keyboardShortcut(.cancelAction)
+        Button("Export flow…") { exportFlow(profile) }
         Spacer()
         Button("Review areas") { open(profile, .review(nil)) }.disabled(editable.isEmpty)
         Button("Load profile") { open(profile, .load) }.keyboardShortcut(.defaultAction)

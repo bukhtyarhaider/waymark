@@ -95,9 +95,15 @@ def run(app):
                 raise RuntimeError(f'Input recording missed actions: {kinds}')
             if read('result.json')['text'] != 'Waymark clipboard test':
                 raise RuntimeError('Native clipboard recording fixture failed')
-            profile = app.profiles.save('Smoke test', app.take, app.model)
+            from workflows import flow_document, read_flow
+            exported = folder / 'native-flow.waymark.json'
+            atomic_json(exported, flow_document('Smoke test', app.take, app.model, app.app_version))
+            imported_name, imported_take, imported_model = read_flow(exported)
+            if imported_take != app.take or imported_model != app.model:
+                raise RuntimeError('Native flow file roundtrip failed')
+            profile = app.profiles.save(imported_name, imported_take, imported_model)
             assert any(p['id'] == profile['id'] for p in app.profiles.list()[0])
-            for command in [app.on_library, app.on_steps]:
+            for command in [app.on_library, app.on_steps, app.on_about]:
                 command()
                 app.root.update()
                 for widget in app.root.winfo_children():

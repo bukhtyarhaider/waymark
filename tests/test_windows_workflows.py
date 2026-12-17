@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from windows.workflows import ProfileStore, landing, validate_take
+from windows.workflows import ProfileStore, landing, validate_take, read_flow
 
 
 def take(steps=None):
@@ -72,12 +72,18 @@ class ReplayChecks(unittest.TestCase):
     def setUpClass(cls):
         # Load the real controller without input hooks or a desktop dependency.
         cls.temp = tempfile.TemporaryDirectory()
-        cls.modules = dict(sys.modules)
         fake = types.ModuleType('pynput')
         fake.mouse = types.SimpleNamespace(Button=Enum('Button', 'left right middle'))
         fake.keyboard = types.SimpleNamespace(Key=types.SimpleNamespace(ctrl='ctrl', esc='esc'),
                                              Listener=Mock(), KeyCode=Mock())
-        cls.patches = [patch.dict(sys.modules, {'pynput': fake}),
+        # Controller tests exercise input/state logic without importing native Tk.
+        # GitHub's macOS Python may omit _tkinter; native UI is checked by the Windows EXE.
+        tk_stub = types.ModuleType('tkinter')
+        tk_stub.Tk = object
+        tk_stub.filedialog = Mock()
+        tk_stub.messagebox = Mock()
+        tk_stub.simpledialog = Mock()
+        cls.patches = [patch.dict(sys.modules, {'pynput': fake, 'tkinter': tk_stub}),
                        patch.dict('os.environ', {'LOCALAPPDATA': cls.temp.name}),
                        patch.object(sys, 'path', [str(Path('windows').resolve())] + sys.path)]
         for item in cls.patches:
@@ -108,6 +114,39 @@ class ReplayChecks(unittest.TestCase):
         app._sleep_interruptible = Mock(return_value=True)
         app._move_pointer = Mock(return_value=True)
         return app
+
+    def test_import_export_creates_new_profiles_and_keeps_current_on_failure(self):
+        app = self.app()
+        app.state['mode'] = 'idle'
+        app.root = Mock()
+        app.app_version = '1.2.0'
+        app.model = {}
+        app.take = take()
+        app.active_profile_name = 'Existing'
+        app.active_profile_id = 'existing-id'
+        app.on_clear_lines = Mock()
+        transfer = sys.modules['transfer']
+        with tempfile.TemporaryDirectory() as folder:
+            app.profiles = ProfileStore(Path(folder) / 'profiles')
+            app.take_path = str(Path(folder) / 'recent.json')
+            bad = Path(folder) / 'bad.json'
+            bad.write_text('{}')
+            original = app.take
+            with patch.object(transfer.filedialog, 'askopenfilename', return_value=str(bad)):
+                app.on_import_flow()
+            self.assertIs(app.take, original)
+            self.assertEqual(app.active_profile_id, 'existing-id')
+            with patch.object(transfer.filedialog, 'askopenfilename', return_value='tests/fixtures/windows-flow.json'):
+                first = app.on_import_flow()
+                second = app.on_import_flow()
+            self.assertNotEqual(first['id'], second['id'])
+            self.assertEqual(second['name'], 'Sample flow (2)')
+            self.assertEqual(len(app.profiles.list()[0]), 2)
+            self.assertEqual(app.state['mode'], 'idle')
+            exported = Path(folder) / 'export.waymark.json'
+            with patch.object(transfer.filedialog, 'asksaveasfilename', return_value=str(exported)):
+                app.on_export_flow(profile=first)
+            self.assertEqual(read_flow(exported), (first['name'], first['take'], first['model']))
 
     def test_record_keyboard_shortcuts_and_right_click(self):
         app = self.app()

@@ -88,9 +88,20 @@ class LibraryMixin:
                 except OSError as exc:
                     messagebox.showerror('Delete profile', str(exc), parent=win)
 
+        def import_flow():
+            self.on_import_flow(parent=win)
+            refresh()
+
+        def export_flow():
+            profile = selected()
+            if profile:
+                self.on_export_flow(profile=profile, parent=win)
+            else:
+                info.config(text='Select a profile to export')
+
         buttons = tk.Frame(win)
         buttons.pack(fill='x', padx=12, pady=12)
-        for title, command in [('Load', load), ('Rename', rename), ('Delete', delete), ('Close', win.destroy)]:
+        for title, command in [('Load', load), ('Import', import_flow), ('Export', export_flow), ('Rename', rename), ('Delete', delete), ('Close', win.destroy)]:
             tk.Button(buttons, text=title, command=command).pack(side='left', padx=4)
         listing.bind('<Double-Button-1>', lambda e: load())
         refresh()

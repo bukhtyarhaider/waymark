@@ -1,0 +1,92 @@
+{
+  "schema": "waymark-flow",
+  "version": 1,
+  "name": "Sample flow",
+  "take": {
+    "schema": "waymark-desktop-take",
+    "recordedAt": "2026-12-17T00:00:00Z",
+    "platform": "darwin",
+    "appName": "Fixture",
+    "screenW": 1000,
+    "screenH": 800,
+    "points": [
+      {
+        "x": 100,
+        "y": 200,
+        "t": 0
+      }
+    ],
+    "clicks": [
+      {
+        "x": 100,
+        "y": 200,
+        "t": 0,
+        "relX": 0,
+        "relY": 0,
+        "rectW": 44,
+        "rectH": 28,
+        "markedArea": {
+          "selection": {
+            "x": 90,
+            "y": 190,
+            "width": 40,
+            "height": 30
+          }
+        }
+      },
+      {
+        "x": 100,
+        "y": 200,
+        "t": 800,
+        "relX": 0,
+        "relY": 0,
+        "rectW": 44,
+        "rectH": 28,
+        "kind": "copy"
+      },
+      {
+        "x": 100,
+        "y": 200,
+        "t": 1800,
+        "relX": 0,
+        "relY": 0,
+        "rectW": 44,
+        "rectH": 28,
+        "kind": "paste",
+        "clipText": "sample only"
+      },
+      {
+        "x": 100,
+        "y": 200,
+        "t": 2000,
+        "relX": 0,
+        "relY": 0,
+        "rectW": 44,
+        "rectH": 28,
+        "dragEndX": 300,
+        "dragEndY": 250
+      }
+    ]
+  },
+  "model": {
+    "medianSpeedPxS": 680,
+    "fittsInterceptMs": 120,
+    "fittsSlopeMs": 145,
+    "arcMeanRatio": 0.06,
+    "arcStdRatio": 0.09,
+    "preClickDwellMs": 115,
+    "interStepPauseMs": 125,
+    "overshootMeanPx": 7,
+    "overshootProbability": 0.28,
+    "landingOffsetMean": [
+      0.04,
+      -0.03
+    ],
+    "landingOffsetStd": [
+      0.24,
+      0.2
+    ]
+  },
+  "appVersion": "1.2.0",
+  "exportedAt": "2026-12-17T00:00:00Z"
+}
