@@ -84,11 +84,70 @@ def fit_model_from_take(points, clicks, base_model):
     return model
 
 
+def smart_segment(src, dst, model, screen_w, screen_h):
+    """Asymmetric travel followed by an occasional short, accurate correction."""
+    distance = math.dist(src, dst)
+    ux, uy = (dst[0] - src[0]) / distance, (dst[1] - src[1]) / distance
+    nx, ny = -uy, ux
+    learned_speed = clamp(float(model.get('medianSpeedPxS', 680)), 140, 3000)
+    base = (float(model.get('fittsInterceptMs', 120)) +
+            float(model.get('fittsSlopeMs', 145)) * math.log2(distance / 44 + 1)) / 1000
+    duration = clamp(base * (680 / learned_speed) ** 0.25 * random.uniform(0.86, 1.18), 0.13, 2.2)
+    correction = distance > 85 and random.random() < 0.72
+    remaining = min(distance * random.uniform(0.05, 0.18), 38) if correction else 0
+    if correction and distance > 150 and random.random() < 0.24:
+        remaining = -min(remaining * 0.35, 12)  # Occasional overshoot, then settle.
+    sideways = random.uniform(-7, 7) if correction else 0
+    waypoint = (dst[0] - ux * remaining + nx * sideways, dst[1] - uy * remaining + ny * sideways)
+    frames = []
+
+    def phase(start, end, seconds, bend_scale):
+        span = math.dist(start, end)
+        bend = clamp(rand_normal(float(model.get('arcMeanRatio', 0.06)), 0.065), -0.18, 0.18) * span * bend_scale
+        first = random.uniform(0.19, 0.43)
+        second = random.uniform(0.58, 0.85)
+        return_bend = bend * random.uniform(-0.65, 0.75)
+        c1 = (start[0] + (end[0] - start[0]) * first + nx * bend,
+              start[1] + (end[1] - start[1]) * first + ny * bend)
+        c2 = (start[0] + (end[0] - start[0]) * second + nx * return_bend,
+              start[1] + (end[1] - start[1]) * second + ny * return_bend)
+        count = max(4, round(seconds / 0.014))
+        # A beta-shaped velocity profile accelerates quickly and settles more slowly.
+        a, b = random.uniform(1.8, 2.8), random.uniform(2.8, 4.4)
+        weights = [((i + 0.5) / count) ** (a - 1) * (1 - (i + 0.5) / count) ** (b - 1)
+                   * random.uniform(0.94, 1.06) for i in range(count)]
+        total, progress = sum(weights), 0.0
+        frame_times = [random.uniform(0.88, 1.12) for _ in weights]
+        clock = sum(frame_times)
+        drift = 0.0
+        for i, weight in enumerate(weights):
+            progress += weight / total
+            drift = drift * 0.75 + rand_normal(0, 0.24)
+            envelope = math.sin(math.pi * progress)
+            x = cubic_bezier(start[0], c1[0], c2[0], end[0], progress) + nx * drift * envelope
+            y = cubic_bezier(start[1], c1[1], c2[1], end[1], progress) + ny * drift * envelope
+            frames.append((clamp(x, 0, screen_w - 1), clamp(y, 0, screen_h - 1), seconds * frame_times[i] / clock))
+        frames[-1] = (end[0], end[1], frames[-1][2])
+
+    if correction:
+        waypoint = (clamp(waypoint[0], 0, screen_w - 1), clamp(waypoint[1], 0, screen_h - 1))
+        share = random.uniform(0.68, 0.87)
+        phase(src, waypoint, duration * share, 1)
+        if random.random() < 0.35:
+            frames.append((*waypoint, random.uniform(0.025, 0.065)))
+        phase(waypoint, dst, max(0.07, duration * (1 - share)), 0.25)
+    else:
+        phase(src, dst, duration, 1)
+    return frames
+
+
 def generate_segment(src, dst, model, style, screen_w, screen_h):
     d = math.hypot(dst[0] - src[0], dst[1] - src[1])
     if d < 2.0:
         return [(dst[0], dst[1], 0.025)]
     step_s = 0.014
+    if style == "smarter":
+        return smart_segment(src, dst, model, screen_w, screen_h)
     if style == "rigid":
         speed = clamp(float(model.get("medianSpeedPxS", 680)), 240.0, 1800.0)
         mt = clamp(d / speed, 0.09, 1.8)

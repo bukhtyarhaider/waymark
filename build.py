@@ -69,7 +69,7 @@ def windows_kit(release):
         for name in ("build.py", "Build-Windows.bat", "VERSION", "APP_INFO.json", "README.md", "windows/requirements.txt",
                      "windows/motion.py", "windows/waymark.py", "windows/workflows.py",
                      "windows/library.py", "windows/native.py", "windows/smoke.py",
-                     "windows/installer.iss", "windows/scan.ps1", "windows/transfer.py"):
+                     "windows/installer.iss", "windows/scan.ps1", "windows/transfer.py", "windows/playback.py"):
             kit.write(ROOT / name, "Waymark/" + name)
     print(archive)
 
@@ -116,8 +116,14 @@ def windows(release, work):
     sentinel = test_data / "Waymark" / "profiles" / "preserve.txt"
     sentinel.parent.mkdir(parents=True, exist_ok=True)
     sentinel.write_text("preserve user profiles", encoding="utf-8")
-    subprocess.run([installed / "Waymark.exe", "--smoke-test"], check=True, timeout=90,
-                   env={**os.environ, "LOCALAPPDATA": str(test_data)})
+    smoke_log = work / "smoke-test.log"
+    try:
+        subprocess.run([installed / "Waymark.exe", "--smoke-test"], check=True, timeout=90,
+                       env={**os.environ, "LOCALAPPDATA": str(test_data), "WAYMARK_SMOKE_LOG": str(smoke_log)})
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        if smoke_log.exists():
+            print(smoke_log.read_text(encoding="utf-8"), flush=True)
+        raise
     subprocess.run([installed / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
                    check=True, timeout=90)
     if (installed / "Waymark.exe").exists() or not sentinel.exists():
