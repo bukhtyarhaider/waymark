@@ -53,7 +53,7 @@ For a future major release, first create a separate branch, for example `git swi
 
 ## Use Waymark
 
-1. Choose **Test** to check motion and trails. Set **Repeat** to **1×** for a new workflow.
+1. Choose **Test** to check motion and trails. Type a **Repeat** count from 1 to 500 or use − and +. The field accepts whole numbers only. Leaving it blank restores the last valid count. Start with 1 for a new workflow.
 2. Choose **Record**, click a harmless control, and check the counter before choosing **Done**. On Mac, save the profile and optionally review its click areas.
 3. Restore the target window and choose **Start**. Move the pointer to interrupt playback or use **Stop**.
 4. Choose **−** in the header to minimize. Drag the compact status text to move it. Click the text to expand. On Mac, the separate playback button stays usable.
@@ -82,7 +82,7 @@ Use **Import** on the card or **Import flow** in Library to open a `.waymark.jso
 
 Use **Export** on Windows, **Export flow** in the Mac profile menu, or **Export** for a selected Library profile to save its name, steps, click areas, screen size and motion settings. Exports can include typed or clipboard text. Keep shared files private. Flows are intended for the platform where they were recorded; the other platform rejects them. Files over 20 MB, unsupported format versions and invalid actions are rejected.
 
-Choose **About** on Windows or the **i** button on Mac for the version, developer **Bukhtyar Haider**, and a **Project / Support** link. The same developer details are included in app/installer metadata and maintained in [APP_INFO.json](APP_INFO.json).
+Choose **About** on Windows or the **i** button on Mac for the version, developer **Bukhtyar Haider**, and a **Project / Support** link. The Windows setup title, Installed apps publisher, and executable company fields use [APP_INFO.json](APP_INFO.json). The Windows build checks both executables and the installed publisher before packaging. Unsigned builds may still show “Unknown publisher” in Windows security prompts. Verified publisher identity requires trusted code signing.
 
 ### Windows profiles, areas and steps (1.1.0)
 

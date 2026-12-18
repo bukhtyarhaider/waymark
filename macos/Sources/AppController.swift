@@ -63,7 +63,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var runBtn: CardButton!
   var stopBtn: CardButton!
   var recBtn: CardButton!
-  var repLabel: NSTextField!
+  var repeatField: NSTextField!
   var styleBtn: CardButton!
   var speedBtn: CardButton!
   var linesBtn: CardButton!

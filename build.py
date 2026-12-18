@@ -74,6 +74,33 @@ def windows_kit(release):
     print(archive)
 
 
+def verify_windows_metadata(installer, installed, release, developer):
+    import winreg
+
+    key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Waymark.Desktop_is1"
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as entry:
+        for field, expected in (("Publisher", developer), ("DisplayVersion", release)):
+            actual = winreg.QueryValueEx(entry, field)[0]
+            if actual != expected:
+                raise SystemExit(f"Installed {field} is {actual!r}, expected {expected!r}")
+
+    # Read the compiled resources Windows Explorer uses, including the installed copy.
+    check = """
+    $ErrorActionPreference = 'Stop'
+    $info = (Get-Item -LiteralPath $env:WAYMARK_FILE).VersionInfo
+    if ($info.CompanyName.Trim() -cne $env:WAYMARK_DEVELOPER -or
+        $info.ProductName.Trim() -cne 'Waymark' -or
+        $info.ProductVersion.Trim() -ne $env:WAYMARK_VERSION -or
+        $info.FileVersion.Trim() -ne $env:WAYMARK_VERSION) {
+        throw "Incorrect version or developer metadata in $env:WAYMARK_FILE ($info)"
+    }
+    """
+    for path in (installer, installed / "Waymark.exe"):
+        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", check],
+                       env={**os.environ, "WAYMARK_FILE": str(path), "WAYMARK_DEVELOPER": developer,
+                            "WAYMARK_VERSION": release}, check=True, timeout=30)
+
+
 def windows(release, work):
     if sys.platform != "win32":
         windows_kit(release)
@@ -85,12 +112,19 @@ def windows(release, work):
     run(python, "-m", "pip", "install", "-r", "windows/requirements.txt")
     run(python, "-c", "import tkinter, pynput.mouse")
     app_info = json.loads((ROOT / "APP_INFO.json").read_text(encoding="utf-8"))
+    developer = app_info["developerName"].strip()
+    if not developer:
+        raise SystemExit("APP_INFO.json requires a developerName")
     numbers = tuple(map(int, release.split("."))) + (0,)
     metadata = work / "version.txt"
     metadata.write_text(f"""VSVersionInfo(
       ffi=FixedFileInfo(filevers={numbers}, prodvers={numbers}, OS=0x40004, fileType=1),
       kids=[StringFileInfo([StringTable('040904B0', [
-        StringStruct('ProductName','Waymark'), StringStruct('CompanyName',{app_info['developerName']!r}), StringStruct('FileVersion','{release}'),
+        StringStruct('ProductName','Waymark'), StringStruct('CompanyName',{developer!r}),
+        StringStruct('FileDescription','Waymark'), StringStruct('OriginalFilename','Waymark.exe'),
+        StringStruct('InternalName','Waymark'), StringStruct('FileVersion','{release}'),
+        StringStruct('LegalCopyright',{'Copyright (c) ' + developer!r}),
+        StringStruct('Comments',{'Developed by ' + developer!r}),
         StringStruct('ProductVersion','{release}')])]),
         VarFileInfo([VarStruct('Translation',[1033,1200])])])""", encoding="utf-8")
     name = "Waymark"
@@ -104,7 +138,7 @@ def windows(release, work):
     compiler = shutil.which("ISCC.exe") or Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Inno Setup 6" / "ISCC.exe"
     if not Path(compiler).is_file():
         raise SystemExit("Install Inno Setup 6 from https://jrsoftware.org/isinfo.php and rebuild.")
-    run(compiler, f"/DReleaseVersion={release}", f"/DDeveloperName={app_info['developerName']}",
+    run(compiler, f"/DReleaseVersion={release}", f"/DDeveloperName={developer}",
         f"/DProjectURL={app_info['projectURL']}", f"/DPayloadDir={payload}",
         f"/DInstallerDir={work}", ROOT / "windows" / "installer.iss")
     installer = work / f"Waymark-{release}-Windows-Setup.exe"
@@ -118,13 +152,15 @@ def windows(release, work):
     sentinel.write_text("preserve user profiles", encoding="utf-8")
     smoke_log = work / "smoke-test.log"
     try:
+        verify_windows_metadata(installer, installed, release, developer)
         subprocess.run([installed / "Waymark.exe", "--smoke-test"], check=True, timeout=90,
                        env={**os.environ, "LOCALAPPDATA": str(test_data), "WAYMARK_SMOKE_LOG": str(smoke_log)})
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
         if smoke_log.exists():
             print(smoke_log.read_text(encoding="utf-8"), flush=True)
         raise
-    subprocess.run([installed / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
+    finally:
+        subprocess.run([installed / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
                    check=True, timeout=90)
     if (installed / "Waymark.exe").exists() or not sentinel.exists():
         raise SystemExit("Uninstall check failed: app removal or profile preservation failed.")

@@ -8,11 +8,23 @@
   #error InstallerDir is required
 #endif
 
+#ifndef DeveloperName
+  #error DeveloperName is required
+#endif
+
 [Setup]
 AppId=Waymark.Desktop
 AppName=Waymark
 AppVersion={#ReleaseVersion}
 AppPublisher={#DeveloperName}
+VersionInfoCompany={#DeveloperName}
+VersionInfoDescription=Waymark Setup
+VersionInfoProductName=Waymark
+VersionInfoVersion={#ReleaseVersion}.0
+VersionInfoTextVersion={#ReleaseVersion}
+VersionInfoProductVersion={#ReleaseVersion}.0
+VersionInfoProductTextVersion={#ReleaseVersion}
+VersionInfoCopyright=Copyright (c) {#DeveloperName}
 AppPublisherURL={#ProjectURL}
 AppSupportURL={#ProjectURL}
 DefaultDirName={localappdata}\Programs\Waymark
@@ -30,6 +42,9 @@ UninstallDisplayIcon={app}\Waymark.exe
 CloseApplications=yes
 RestartApplications=no
 DisableProgramGroupPage=yes
+
+[Messages]
+SetupWindowTitle=Setup - %1 - Developed by {#DeveloperName}
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked

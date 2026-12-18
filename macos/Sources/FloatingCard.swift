@@ -121,9 +121,15 @@ extension AppController {
     place(makeLabel("Repeat", size: 11.5, weight: .medium, color: colMuted), 15, 232, 44, 18)
     let minus = button("−", #selector(onRepMinus), 60, 226, 26, 29, size: 15)
     minus.setAccessibilityLabel("Decrease repeat count")
-    repLabel = makeLabel("", size: 13, weight: .semibold)
-    repLabel.alignment = .center
-    place(repLabel, 87, 232, 32, 19)
+    repeatField = NSTextField(string: String(repeatCount))
+    repeatField.delegate = self
+    repeatField.formatter = RepeatFormatter()
+    repeatField.alignment = .center
+    repeatField.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+    repeatField.appearance = NSAppearance(named: .darkAqua)
+    repeatField.setAccessibilityLabel("Repeat count")
+    repeatField.toolTip = "Type a repeat count from 1 to 500"
+    place(repeatField, 86, 230, 34, 21)
     let plus = button("+", #selector(onRepPlus), 120, 226, 26, 29, size: 15)
     plus.setAccessibilityLabel("Increase repeat count")
     styleBtn = button("Style", #selector(onCycleStyle), 152, 226, 93, 29, size: 11.5)

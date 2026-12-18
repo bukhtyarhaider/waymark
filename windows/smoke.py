@@ -60,6 +60,22 @@ def run(app):
     app.toggle_collapse()
     app.toggle_collapse()
     app.root.update()
+    field = app.repeat_field
+    field.delete(0, "end")
+    field.insert(0, "500")
+    for invalid in ("501", "0", "-1", "2.5", "abc", "1000"):
+        field.delete(0, "end")
+        field.insert(0, invalid)
+        if field.get() or app.repeat_count != 500:
+            raise RuntimeError("Repeat entry validation failed")
+    app.adjust_repeat(1)
+    if field.get() != "500":
+        raise RuntimeError("Repeat limit failed")
+    app.adjust_repeat(-1)
+    if field.get() != "499":
+        raise RuntimeError("Repeat decrement failed")
+    field.delete(0, "end")
+    field.insert(0, "1")
     if not app.overlay.enabled:
         raise RuntimeError('Windows click-through overlay is unavailable')
     app.on_save_profile = lambda: None

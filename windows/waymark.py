@@ -278,6 +278,8 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
             btn.config(relief="sunken")
         def on_release(_e):
             btn.config(relief="flat", bg=btn._base_bg)
+            if self.root.focus_get() == self.repeat_field:
+                self.root.focus_set()
             cmd()
             self._apply_ui()
         btn.bind("<Enter>", on_enter)
@@ -339,8 +341,17 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
         row2.pack(fill="x", pady=(8, 0))
         tk.Label(row2, text="Repeat", bg="#111827", fg="#D1D5DB", font=("TkDefaultFont", 8)).pack(side="left")
         self._make_btn(row2, "−", lambda: self.adjust_repeat(-1), bg="#1F2937", fg="#FFFFFF", padx=6, pady=2).pack(side="left", padx=(6, 0))
-        self.rep_lbl = tk.Label(row2, text=f"{self.repeat_count}×", bg="#111827", fg="#FFFFFF", font=("TkFixedFont", 9), width=4)
-        self.rep_lbl.pack(side="left")
+        self.repeat_text = tk.StringVar(value=str(self.repeat_count))
+        self.repeat_field = tk.Entry(row2, textvariable=self.repeat_text, justify="center",
+                                     bg="#1F2937", fg="white", insertbackground="white",
+                                     font=("TkFixedFont", 9), width=4, validate="key", invalidcommand=self.root.bell,
+                                     validatecommand=(self.root.register(self._validate_repeat), "%P"))
+        self.repeat_field.pack(side="left")
+        # The borderless Windows card may not receive keyboard focus on click.
+        self.repeat_field.bind("<Button-1>", lambda event: self.repeat_field.focus_force()
+                               if self.state["mode"] == "idle" else None)
+        self.repeat_field.bind("<Return>", lambda event: self.root.focus_set())
+        self.repeat_field.bind("<FocusOut>", lambda event: self.repeat_text.set(str(self.repeat_count)))
         self._make_btn(row2, "+", lambda: self.adjust_repeat(1), bg="#1F2937", fg="#FFFFFF", padx=6, pady=2).pack(side="left")
         self.style_btn = self._make_btn(row2, f"Style: {STYLE_LABELS[STYLES[self.style_index]]}", self.cycle_style, bg="#1F2937", fg="#E5E7EB", font=("TkDefaultFont", 8), padx=8, pady=3)
         self.style_btn.pack(side="right")
@@ -409,12 +420,24 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
         self.root.update_idletasks()
         self._position(self.root.winfo_x(), self.root.winfo_y())
 
+    MAX_REPEATS = 500
+
+    def _validate_repeat(self, value):
+        if not value:
+            return True
+        if (len(value) > 3 or not value.isascii() or not value.isdigit()
+                or value.startswith("0") or int(value) > self.MAX_REPEATS):
+            return False
+        if self.state["mode"] == "idle":
+            self.repeat_count = int(value)
+        return True
+
     def adjust_repeat(self, delta: int):
         with self.lock:
             if self.state["mode"] != "idle":
                 return
-        self.repeat_count = int(clamp(self.repeat_count + delta, 1, 99))
-        self.rep_lbl.config(text=f"{self.repeat_count}×")
+        self.repeat_count = int(clamp(self.repeat_count + delta, 1, self.MAX_REPEATS))
+        self.repeat_text.set(str(self.repeat_count))
 
     def cycle_style(self):
         with self.lock:
@@ -458,6 +481,9 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
             self.overlay.redraw(ghosts, active, color, dashed, markers, cursor, self.win_bounds)
 
         mode = st["mode"]
+        field_state = "normal" if mode == "idle" else "disabled"
+        if self.repeat_field.cget("state") != field_state:
+            self.repeat_field.config(state=field_state)
         self.status_lbl.config(text=st["status"])
         self.sub_lbl.config(text=st["sub"])
         self.mini_lbl.config(text=f"Waymark · {st['status']}")

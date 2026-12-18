@@ -1,8 +1,39 @@
 import Cocoa
 
-extension AppController {
+final class RepeatFormatter: Formatter {
+  static let range = 1...500
+
+  override func string(for obj: Any?) -> String? { obj as? String }
+
+  override func getObjectValue(_ obj: AutoreleasingUnsafeMutablePointer<AnyObject?>?,
+                               for string: String, errorDescription error: AutoreleasingUnsafeMutablePointer<NSString?>?) -> Bool {
+    obj?.pointee = string as NSString
+    return true
+  }
+
+  override func isPartialStringValid(_ value: String, newEditingString: AutoreleasingUnsafeMutablePointer<NSString?>?,
+                                     errorDescription: AutoreleasingUnsafeMutablePointer<NSString?>?) -> Bool {
+    if value.isEmpty { return true }
+    guard let count = Int(value) else { return false }
+    return Self.range.contains(count) && value == String(count)
+  }
+}
+
+extension AppController: NSTextFieldDelegate {
+  func controlTextDidChange(_ notification: Notification) {
+    guard mode == .idle, let count = Int(repeatField.stringValue), RepeatFormatter.range.contains(count) else { return }
+    repeatCount = count
+    updateUI()
+  }
+
+  func controlTextDidEndEditing(_ notification: Notification) {
+    repeatField.stringValue = String(repeatCount)
+  }
+
   func updateUI(customSub: String? = nil) {
-    repLabel.stringValue = "\(repeatCount)×"
+    if mode != .idle && repeatField.currentEditor() != nil { panel.makeFirstResponder(nil) }
+    repeatField.isEnabled = mode == .idle
+    if repeatField.currentEditor() == nil { repeatField.stringValue = String(repeatCount) }
     styleBtn.setStyle(title: "Style: \(styleLabels[styleIdx])")
     speedBtn.setStyle(title: "Speed " + playbackSpeed.multiplier + " ▾")
     speedBtn.setAccessibilityLabel("Playback speed, " + playbackSpeed.label + ", " + playbackSpeed.multiplier)
@@ -160,6 +191,7 @@ extension AppController {
   }
 
   @objc func onToggleCollapse() {
+    panel.makeFirstResponder(nil)
     collapsed.toggle()
     expandedBox.isHidden = collapsed
     miniBox.isHidden = !collapsed
@@ -177,14 +209,16 @@ extension AppController {
   }
 
   @objc func onRepMinus() {
+    panel.makeFirstResponder(nil)
     guard mode == .idle else { return }
     repeatCount = max(1, repeatCount - 1)
     updateUI()
   }
 
   @objc func onRepPlus() {
+    panel.makeFirstResponder(nil)
     guard mode == .idle else { return }
-    repeatCount = min(99, repeatCount + 1)
+    repeatCount = min(RepeatFormatter.range.upperBound, repeatCount + 1)
     updateUI()
   }
 

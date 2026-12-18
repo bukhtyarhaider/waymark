@@ -13,6 +13,30 @@ let controller = AppController()
 controller.setupOverlay()
 controller.setupPanel()
 controller.updateUI()
+let field = controller.repeatField!
+field.selectText(nil)
+let editor = field.currentEditor() as! NSTextView
+editor.insertText("500", replacementRange: editor.selectedRange())
+check(controller.repeatCount == 500)
+for invalid in ["501", "0", "-1", "2.5", "abc", "1000"] {
+  editor.selectAll(nil)
+  editor.insertText(invalid, replacementRange: editor.selectedRange())
+  check(field.stringValue == "500" && controller.repeatCount == 500)
+}
+controller.onRepPlus()
+check(field.stringValue == "500")
+field.selectText(nil)
+let nextEditor = field.currentEditor() as! NSTextView
+nextEditor.insertText("425", replacementRange: nextEditor.selectedRange())
+check(controller.repeatCount == 425)
+nextEditor.selectAll(nil)
+nextEditor.deleteBackward(nil)
+controller.updateUI()
+check(field.stringValue.isEmpty)
+controller.onRepPlus()
+check(field.stringValue == "426")
+controller.onRepMinus()
+check(field.stringValue == "425")
 controller.onToggleCollapse()
 let panel = controller.panel!
 let original = panel.frame
