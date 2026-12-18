@@ -2,6 +2,24 @@
 
 Waymark is a floating desktop recorder and player for **macOS and Windows**. It runs locally. The release number lives in [VERSION](VERSION), starting at **1.0.0**. No Node.js, browser, server, or API key is required.
 
+## Downloads
+
+[Download Waymark for Windows and macOS](https://github.com/bukhtyarhaider/waymark/releases/latest) · [MIT License](LICENSE) · [Code signing policy](#code-signing-policy)
+
+### Code signing policy
+
+Windows installers through v1.3.1 are unsigned. We are applying for free Windows signing through the SignPath Foundation. Approval is pending. The following attribution applies only to releases explicitly marked as signed under this program.
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+[Bukhtyar Haider Khan](https://github.com/bukhtyarhaider) is the committer, reviewer and release approver. External contributions require review. Signing requires multi-factor authentication for project members, a verifiable GitHub Actions build and manual approval of each signing request. The Foundation would appear as the Windows certificate publisher. macOS builds use an ad hoc signature.
+
+### Privacy policy
+
+Waymark stores recordings and settings locally. It does not send recordings or telemetry to a server. Recording can capture typed text, clipboard contents, pointer movements and window details. Avoid recording passwords. Exported files may contain that data. Share them only with trusted recipients.
+
+Playback can enter data into websites or other apps you choose. Those services handle that data under their own policies. Opening the project or support link takes you to [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement). To remove saved data, quit Waymark and remove the recordings and profiles you no longer need from the local folders listed below. Delete any exported copies separately.
+
 ## Build
 
 Run commands from the repository root. Builds write to `build/` and leave the installed app and recordings alone.
