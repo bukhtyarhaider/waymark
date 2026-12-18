@@ -38,6 +38,11 @@ jobs:
 
   windows:
     name: Windows
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SIGN_RELEASE: ${{ github.repository == 'bukhtyarhaider/waymark' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -51,8 +56,86 @@ jobs:
       - name: Run checks
         run: python build.py check
 
-      - name: Build, scan and test Windows installer
-        run: python build.py windows
+      - name: Build and scan app
+        run: python build.py windows --stage app
+
+      - name: Upload app for signing
+        if: env.SIGN_RELEASE == 'true'
+        uses: actions/upload-artifact@v4
+        id: app
+        with:
+          name: unsigned-app
+          path: build/signing/Waymark/Waymark.exe
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Request SignPath approval for app
+        if: env.SIGN_RELEASE == 'true'
+        uses: SignPath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_APP_CONFIG }}
+          github-artifact-id: ${{ steps.app.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: build/signed-app
+
+      - name: Verify signed app
+        if: env.SIGN_RELEASE == 'true'
+        run: |
+          $name = "Waymark.exe"
+          ./windows/verify-signature.ps1 -Source "build/signed-app/$name" -Destination "build/signing/Waymark/$name"
+
+      - name: Build and scan installer
+        run: python build.py windows --stage installer
+
+      - name: Upload installer for signing
+        if: env.SIGN_RELEASE == 'true'
+        uses: actions/upload-artifact@v4
+        id: installer
+        with:
+          name: unsigned-installer
+          path: build/signing/Waymark-*-Windows-Setup.exe
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Request SignPath approval for installer
+        if: env.SIGN_RELEASE == 'true'
+        uses: SignPath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_INSTALLER_CONFIG }}
+          github-artifact-id: ${{ steps.installer.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: build/signed-installer
+
+      - name: Verify signed installer
+        if: env.SIGN_RELEASE == 'true'
+        run: |
+          $name = "Waymark-$((Get-Content -Raw VERSION).Trim())-Windows-Setup.exe"
+          ./windows/verify-signature.ps1 -Source "build/signed-installer/$name" -Destination "build/signing/$name"
+
+      - name: Confirm the signature check rejects unsigned development builds
+        if: env.SIGN_RELEASE != 'true'
+        run: |
+          $file = 'build/signing/Waymark/Waymark.exe'
+          try {
+            ./windows/verify-signature.ps1 -Source $file -Destination $file
+          } catch {
+            if ($_.Exception.Message -like 'Missing trusted timestamped*') { exit 0 }
+            throw
+          }
+          throw 'Unsigned development executable passed signature verification'
+
+      - name: Scan and test installer and compute checksum
+        run: python build.py windows --stage verify
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
@@ -66,7 +149,7 @@ jobs:
   release:
     name: Publish Release
     needs: [macos, windows]
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.repository == 'bukhtyarhaider/waymark' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -82,6 +165,7 @@ jobs:
       - name: Download build artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: Waymark-*
           path: dist
 
       - name: Create GitHub Release
@@ -90,6 +174,8 @@ jobs:
           tag_name: ${{ steps.meta.outputs.tag }}
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
+          body: |
+            Windows app and installer signed by SignPath Foundation. [Code signing policy](https://github.com/bukhtyarhaider/waymark#code-signing-policy)
           files: |
             dist/Waymark-macOS/*.zip
             dist/Waymark-Windows/*
