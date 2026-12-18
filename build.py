@@ -66,7 +66,7 @@ def macos(release, work):
 def windows_kit(release):
     archive = OUT / f"Waymark-{release}-Windows-build-kit.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as kit:
-        for name in ("build.py", "Build-Windows.bat", "VERSION", "APP_INFO.json", "README.md", "windows/requirements.txt",
+        for name in ("build.py", "Build-Windows.bat", "VERSION", "APP_INFO.json", "README.md", "LICENSE", "windows/requirements.txt",
                      "windows/motion.py", "windows/waymark.py", "windows/workflows.py",
                      "windows/library.py", "windows/native.py", "windows/smoke.py",
                      "windows/installer.iss", "windows/scan.ps1", "windows/transfer.py", "windows/playback.py"):
@@ -101,20 +101,41 @@ def verify_windows_metadata(installer, installed, release, developer):
                             "WAYMARK_VERSION": release}, check=True, timeout=30)
 
 
-def windows(release, work):
+def windows(release, work, stage=None):
     if sys.platform != "win32":
+        if stage:
+            raise SystemExit("Signing stages require Windows")
         windows_kit(release)
         print("Extract the kit on Windows and run Build-Windows.bat to compile the EXE.")
         return
+    app_info = json.loads((ROOT / "APP_INFO.json").read_text(encoding="utf-8"))
+    developer = app_info["developerName"].strip()
+    if not developer:
+        raise SystemExit("APP_INFO.json requires a developerName")
+    payload = work / "Waymark"
+    installer = work / f"Waymark-{release}-Windows-Setup.exe"
+    scan = ["powershell.exe", "-NoProfile", "-File", ROOT / "windows" / "scan.ps1", "-ScanPath"]
+    if stage in (None, "app"):
+        build_windows_app(release, work, developer)
+        if stage == "app":
+            run(*scan, payload)
+            return
+    if stage in (None, "installer"):
+        run(*scan, payload)
+        compile_installer(release, work, developer, payload, app_info)
+        if stage == "installer":
+            run(*scan, installer)
+            return
+    run(*scan, installer)
+    test_installer(release, work, developer, installer, stage == "verify")
+
+
+def build_windows_app(release, work, developer):
     python = OUT / ".venv" / "Scripts" / "python.exe"
     if not python.exists():
         run(sys.executable, "-m", "venv", OUT / ".venv")
     run(python, "-m", "pip", "install", "-r", "windows/requirements.txt")
     run(python, "-c", "import tkinter, pynput.mouse")
-    app_info = json.loads((ROOT / "APP_INFO.json").read_text(encoding="utf-8"))
-    developer = app_info["developerName"].strip()
-    if not developer:
-        raise SystemExit("APP_INFO.json requires a developerName")
     numbers = tuple(map(int, release.split("."))) + (0,)
     metadata = work / "version.txt"
     metadata.write_text(f"""VSVersionInfo(
@@ -132,17 +153,19 @@ def windows(release, work):
         "--name", name, "--specpath", work, "--workpath", work / "cache",
         "--distpath", work, "--version-file", metadata, "--add-data", f"{VERSION_FILE};.",
         "--add-data", f"{ROOT / 'APP_INFO.json'};.", "--collect-submodules", "pynput", ROOT / "windows" / "waymark.py")
-    payload = work / name
-    scan = ["powershell.exe", "-NoProfile", "-File", ROOT / "windows" / "scan.ps1", "-ScanPath"]
-    run(*scan, payload)
+    shutil.copyfile(ROOT / "LICENSE", work / name / "LICENSE.txt")
+
+
+def compile_installer(release, work, developer, payload, app_info):
     compiler = shutil.which("ISCC.exe") or Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Inno Setup 6" / "ISCC.exe"
     if not Path(compiler).is_file():
         raise SystemExit("Install Inno Setup 6 from https://jrsoftware.org/isinfo.php and rebuild.")
     run(compiler, f"/DReleaseVersion={release}", f"/DDeveloperName={developer}",
         f"/DProjectURL={app_info['projectURL']}", f"/DPayloadDir={payload}",
         f"/DInstallerDir={work}", ROOT / "windows" / "installer.iss")
-    installer = work / f"Waymark-{release}-Windows-Setup.exe"
-    run(*scan, installer)
+
+
+def test_installer(release, work, developer, installer, staged):
     installed = work / "test-install"
     subprocess.run([installer, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-",
                     f"/DIR={installed}", f"/LOG={work / 'install.log'}"], check=True, timeout=90)
@@ -153,6 +176,8 @@ def windows(release, work):
     smoke_log = work / "smoke-test.log"
     try:
         verify_windows_metadata(installer, installed, release, developer)
+        if staged and (installed / "Waymark.exe").read_bytes() != (work / "Waymark" / "Waymark.exe").read_bytes():
+            raise SystemExit("Installed executable differs from the staged app")
         subprocess.run([installed / "Waymark.exe", "--smoke-test"], check=True, timeout=90,
                        env={**os.environ, "LOCALAPPDATA": str(test_data), "WAYMARK_SMOKE_LOG": str(smoke_log)})
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
@@ -193,7 +218,11 @@ def main():
     parser.add_argument("target", nargs="?", choices=["mac", "windows", "all", "check", "ui-test", "version"],
                         default="all" if sys.platform == "darwin" else "windows")
     parser.add_argument("--bump", choices=["patch", "minor", "major"])
+    parser.add_argument("--stage", choices=["app", "installer", "verify"],
+                        help="Windows CI only. Preserve intermediate files across signing requests.")
     args = parser.parse_args()
+    if args.stage and args.target != "windows":
+        parser.error("--stage requires the windows target")
     if args.bump and args.target != "version":
         parser.error("Use 'version --bump' separately. Builds never change VERSION.")
     release = version(args.bump)
@@ -201,6 +230,15 @@ def main():
     if args.target == "version":
         return
     OUT.mkdir(exist_ok=True)
+    if args.stage:
+        staging = OUT / "signing"
+        if args.stage == "app":
+            staging.mkdir()
+            (staging / "VERSION").write_bytes(VERSION_FILE.read_bytes())
+        elif (staging / "VERSION").read_bytes() != VERSION_FILE.read_bytes():
+            raise SystemExit("Signing stage version mismatch")
+        windows(release, staging, args.stage)
+        return
     with tempfile.TemporaryDirectory(dir=OUT) as tmp:
         work = Path(tmp)
         if args.target == "ui-test":
