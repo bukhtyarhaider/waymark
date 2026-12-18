@@ -60,6 +60,12 @@ For a future major release, first create a separate branch, for example `git swi
 
 Both platforms support saved profiles, click areas, drag gestures, clipboard actions, workflow playback and trails. Windows also records keyboard taps, shortcuts, right/middle clicks and scrolling. The Mac app also provides Accessibility target matching, playback speed controls and its on-screen area review tools. Record workflows on the platform where they will run; Windows rejects Mac takes rather than replaying Mac shortcuts or targets incorrectly.
 
+### Review areas and drags
+
+On Windows, open **Areas & drags**. **Selected step**, **Show all areas**, **Marked areas**, and **Hide markers** control the desktop preview. Select a click and choose **Mark area** or **Adjust area**. Drag inside an existing box to move it or use a corner to resize. Select a recorded drag and choose **Edit drag** to move its pickup or drop marker. **Undo** reverses the last edit and **Save changes** applies the draft.
+
+On Mac, drag a marked area's blue border to move it or a corner to resize it in either **Selected step** or **All areas**.
+
 ### Windows movement, speed and recovery (1.3.0)
 
 **Speed** offers **0.75×**, **1×**, **1.25×** and **1.5×**, matching Mac. It changes pointer travel for playback and Test. Recorded waits, click settling, clipboard timeouts and drag durations keep their timing. The preference is saved on this computer.

@@ -133,8 +133,8 @@ extension AppController {
     areaUndoButton.isEnabled = !selecting && !areaUndo.isEmpty
     let all = areaViewMode.selectedSegment == 1
     areaViewMode.isEnabled = !selecting
-    overlayView.editingAll = all
     let hidden = areaViewMode.selectedSegment == 2
+    overlayView.editingSelected = !hidden
     overlayWin.ignoresMouseEvents = !selecting
     areaEdges.forEach { $0.orderOut(nil) }
     if hidden {
@@ -156,13 +156,13 @@ extension AppController {
     areaHelp.stringValue = selecting ? "Draw anywhere on the main display. The whole box becomes clickable. Press Esc to cancel drawing." :
       hidden ? "Markers are hidden. Use other apps freely. Mark area shows the selected step again." :
       all ? "Click through boxes to use other apps. Drag a number or the blue border to move. Drag a blue corner to resize." :
-      "Select a number or drag it to a new spot. Choose All areas to move and resize boxes. Replay clicks inside the box in the recorded app."
+      "Drag the blue border to move the area or a corner to resize it. To create a box, choose Mark area and draw around the target."
 
     overlayView.reviewIndex = item.tag
     overlayView.reviewBoxes = []
     overlayView.reviewPins = []
     guard !hidden else { return }
-    if all && !selecting, let rect = current {
+    if !selecting, let rect = current {
       for (edge, strip) in zip(areaEdges, ReviewBox(index: item.tag, rect: rect).edges) {
         edge.level = overlayWin.level
         edge.setFrame(overlayWin.convertToScreen(overlayView.convert(strip, to: nil)), display: true)
@@ -182,6 +182,7 @@ extension AppController {
     }
     var occupied: [CGPoint] = []
     for pin in reviewPins {
+      guard all || pin.index == item.tag else { pin.orderOut(nil); continue }
       let step = draft.clicks[pin.index]
       let selected = pin.index == item.tag
       let area = step.markedArea?.visible(in: bounds, scale: scale)
@@ -332,7 +333,7 @@ extension AppController {
     areaEdges.removeAll()
     overlayWin.orderFrontRegardless()
     overlayView.commitArea = nil
-    overlayView.editingAll = false
+    overlayView.editingSelected = false
     overlayWin.ignoresMouseEvents = true
     overlayWin.invalidateCursorRects(for: overlayView)
     overlayView.reviewBoxes = []

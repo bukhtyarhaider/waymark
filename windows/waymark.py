@@ -14,7 +14,7 @@ from tkinter import filedialog, messagebox
 
 from motion import clamp, fit_model_from_take, generate_segment
 from workflows import ProfileStore, atomic_json, validate_take, landing, KEY_NAMES
-from library import LibraryMixin
+from library import LibraryMixin, draw_review
 from transfer import TransferMixin
 from native import (clipboard_sequence, foreground_window, is_own_window, activate,
                     post_pointer, post_button, post_scroll, display_scale, WAYMARK_INPUT_TAG)
@@ -89,6 +89,7 @@ class ScreenOverlay:
         self.visible = True
         self.win = None
         self.canvas = None
+        self.review_items = []
         if not self.enabled:
             return
         try:
@@ -147,6 +148,7 @@ class ScreenOverlay:
             cx, cy = cursor_pt
             poly = [cx, cy, cx, cy + 19, cx + 5, cy + 14.5, cx + 9, cy + 22, cx + 12, cy + 20.5, cx + 8, cy + 13, cx + 14.5, cy + 12.5]
             c.create_polygon(*poly, fill=color, outline="#FFFFFF", width=2)
+        draw_review(c, self.review_items)
         # A topmost Tk child can sit above its owner. Cut the card out of the trail.
         c.create_rectangle(*card, fill=CHROMA_KEY, outline="")
 
@@ -363,7 +365,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
         self._make_btn(row3, "Export", self.on_export_flow, bg="#111827", fg="#9CA3AF", font=("TkDefaultFont", 8), padx=4, pady=2).pack(side="left", padx=(3, 0))
         row4 = tk.Frame(self.card, bg="#111827")
         row4.pack(fill="x", pady=(8, 0))
-        for label, command in [("Save profile", self.on_save_profile), ("Library", self.on_library), ("Steps / Areas", self.on_steps)]:
+        for label, command in [("Save profile", self.on_save_profile), ("Library", self.on_library), ("Areas & drags", self.on_steps)]:
             self._make_btn(row4, label, command, padx=7, pady=3).pack(side="left", padx=(0, 5))
         self.mini = tk.Frame(self.root, bg="#111827", highlightbackground="#374151", highlightthickness=1, padx=10, pady=7)
         self.mini_lbl = tk.Label(self.mini, text="Waymark · Ready", bg="#111827", fg="#FFFFFF",
@@ -666,7 +668,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
                     with self.lock:
                         self.ov_markers.append((x, y, len(self.rec_clicks), '#DC2626'))
                         self.dirty_overlay = True
-                elif self.pending_drag is not None:
+                elif self.pending_drag is not None and self.pending_drag['button'] == button.name:
                     if math.dist((x, y), (self.pending_drag['x'], self.pending_drag['y'])) >= 5:
                         self.pending_drag.update(dragEndX=float(x), dragEndY=float(y),
                                                  endT=round((time.perf_counter() - self.rec_start) * 1000))
@@ -743,7 +745,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
             self.on_clear_lines()
             self._set_state(mode="idle", status="Ready", sub="No input outside Waymark was captured")
             return
-        last_t = self.rec_clicks[-1]["t"]
+        last_t = max(step.get("endT", step["t"]) for step in self.rec_clicks)
         trimmed = [p for p in self.rec_points if p["t"] <= last_t + 160]
         if len(trimmed) < 2:
             trimmed = [{"x": c["x"], "y": c["y"], "t": c["t"]} for c in self.rec_clicks]

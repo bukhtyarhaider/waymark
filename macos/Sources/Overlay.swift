@@ -19,7 +19,7 @@ final class OverlayView: NSView {
   var targetArea: CGRect?
   var reviewBoxes: [ReviewBox] = []
   var reviewIndex = 0
-  var editingAll = false
+  var editingSelected = false
   var commitArea: ((Int, CGRect) -> Void)?
   private var gesture: AreaGesture?
   private var gestureIndex: Int?
@@ -27,7 +27,7 @@ final class OverlayView: NSView {
   var reviewPins: [(point: CGPoint, badge: CGPoint, selected: Bool)] = []
   var onMarkArea: ((CGRect) -> Void)?
   var isPickingArea: Bool { onMarkArea != nil }
-  var editing: Bool { isPickingArea || editingAll }
+  var editing: Bool { isPickingArea || editingSelected }
   private var selectionRect: CGRect?
   var ripples: [RippleItem] = []
   var cursorPt: CGPoint? = nil
@@ -99,7 +99,7 @@ final class OverlayView: NSView {
       ctx.stroke(box.rect, width: selected ? 4 : 3)
       ctx.setStrokeColor(color.cgColor)
       ctx.stroke(box.rect, width: selected ? 2.5 : 1.5)
-      if selected && editingAll && !isPickingArea {
+      if selected && editingSelected && !isPickingArea {
         for point in box.corners {
           let handle = CGRect(x: point.x - 4, y: point.y - 4, width: 8, height: 8)
           ctx.setFillColor(NSColor.white.cgColor)

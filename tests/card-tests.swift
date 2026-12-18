@@ -44,6 +44,13 @@ func select(_ mode: Int) {
   control.selectedSegment = mode
   control.sendAction(control.action, to: control.target)
 }
+check(controller.overlayView.reviewBoxes.count == 1)
+check(controller.areaEdges.allSatisfy { $0.isVisible })
+let selectedEdge = controller.areaEdges[0]
+selectedEdge.sendEvent(event(.leftMouseDown, CGPoint(x: 2, y: 2), in: selectedEdge))
+selectedEdge.sendEvent(event(.leftMouseUp, CGPoint(x: 22, y: 2), in: selectedEdge))
+check(controller.areaDraft!.clicks[1].markedArea!.selection.rect.width < box.width)
+controller.areaUndoButton.performClick(nil)
 select(1)
 check(controller.overlayWin.ignoresMouseEvents)
 check(controller.overlayView.reviewBoxes.count == 2)

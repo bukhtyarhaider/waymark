@@ -93,19 +93,24 @@ def smart_segment(src, dst, model, screen_w, screen_h):
     base = (float(model.get('fittsInterceptMs', 120)) +
             float(model.get('fittsSlopeMs', 145)) * math.log2(distance / 44 + 1)) / 1000
     duration = clamp(base * (680 / learned_speed) ** 0.25 * random.uniform(0.86, 1.18), 0.13, 2.2)
-    correction = distance > 85 and random.random() < 0.7
-    remaining = min(distance * random.uniform(0.04, 0.10), 24) if correction else 0
-    sideways = random.uniform(-2.5, 2.5) if correction else 0
+    correction = distance > 85 and random.random() < 0.72
+    remaining = min(distance * random.uniform(0.05, 0.18), 38) if correction else 0
+    if correction and distance > 150 and random.random() < 0.24:
+        remaining = -min(remaining * 0.35, 12)  # Occasional overshoot, then settle.
+    sideways = random.uniform(-7, 7) if correction else 0
     waypoint = (dst[0] - ux * remaining + nx * sideways, dst[1] - uy * remaining + ny * sideways)
     frames = []
 
     def phase(start, end, seconds, bend_scale):
         span = math.dist(start, end)
         bend = clamp(rand_normal(float(model.get('arcMeanRatio', 0.06)), 0.065), -0.18, 0.18) * span * bend_scale
-        c1 = (start[0] + (end[0] - start[0]) * 0.30 + nx * bend,
-              start[1] + (end[1] - start[1]) * 0.30 + ny * bend)
-        c2 = (start[0] + (end[0] - start[0]) * 0.74 + nx * bend * random.uniform(-0.15, 0.65),
-              start[1] + (end[1] - start[1]) * 0.74 + ny * bend * random.uniform(-0.15, 0.65))
+        first = random.uniform(0.19, 0.43)
+        second = random.uniform(0.58, 0.85)
+        return_bend = bend * random.uniform(-0.65, 0.75)
+        c1 = (start[0] + (end[0] - start[0]) * first + nx * bend,
+              start[1] + (end[1] - start[1]) * first + ny * bend)
+        c2 = (start[0] + (end[0] - start[0]) * second + nx * return_bend,
+              start[1] + (end[1] - start[1]) * second + ny * return_bend)
         count = max(4, round(seconds / 0.014))
         # A beta-shaped velocity profile accelerates quickly and settles more slowly.
         a, b = random.uniform(1.8, 2.8), random.uniform(2.8, 4.4)
@@ -126,10 +131,11 @@ def smart_segment(src, dst, model, screen_w, screen_h):
 
     if correction:
         waypoint = (clamp(waypoint[0], 0, screen_w - 1), clamp(waypoint[1], 0, screen_h - 1))
-        phase(src, waypoint, duration * 0.78, 1)
+        share = random.uniform(0.68, 0.87)
+        phase(src, waypoint, duration * share, 1)
         if random.random() < 0.35:
             frames.append((*waypoint, random.uniform(0.025, 0.065)))
-        phase(waypoint, dst, max(0.07, duration * 0.22), 0.25)
+        phase(waypoint, dst, max(0.07, duration * (1 - share)), 0.25)
     else:
         phase(src, dst, duration, 1)
     return frames
