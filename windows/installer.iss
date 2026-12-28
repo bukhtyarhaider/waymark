@@ -8,6 +8,10 @@
   #error InstallerDir is required
 #endif
 
+#ifndef ArtDir
+  #error ArtDir is required
+#endif
+
 #ifndef DeveloperName
   #error DeveloperName is required
 #endif
@@ -38,6 +42,8 @@ OutputBaseFilename=Waymark-{#ReleaseVersion}-Windows-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile={#ArtDir}\app.ico
+WizardSmallImageFile={#ArtDir}\setup.bmp
 UninstallDisplayIcon={app}\Waymark.exe
 CloseApplications=yes
 RestartApplications=no
@@ -55,6 +61,10 @@ Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 [Icons]
 Name: "{group}\Waymark"; Filename: "{app}\Waymark.exe"
 Name: "{autodesktop}\Waymark"; Filename: "{app}\Waymark.exe"; Tasks: desktopicon
+
+[UninstallDelete]
+; Only the downloaded speech model. Jobs, time sheet and settings stay.
+Type: filesandordirs; Name: "{localappdata}\Waymark\ears"
 
 [Run]
 Filename: "{app}\Waymark.exe"; Description: "Open Waymark"; Flags: nowait postinstall skipifsilent

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Waymark for Windows. Records desktop workflows, keyboard shortcuts, drags and click areas."""
+"""Waymark for Windows, run by Loop. Records desktop workflows, keyboard shortcuts, drags and click areas."""
 
 from collections import deque
 import ctypes
@@ -13,15 +13,20 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
+import family
+import look
+from look import px
 from motion import clamp, fit_model_from_take, generate_segment
-from workflows import ProfileStore, atomic_json, validate_take, landing, KEY_NAMES
+from workflows import ProfileStore, atomic_json, validate_take, landing, step_summary, KEY_NAMES
 from library import LibraryMixin, draw_review
 from transfer import TransferMixin
 from native import (clipboard_sequence, foreground_window, is_own_window, activate,
                     post_pointer, post_button, post_scroll, display_scale, WAYMARK_INPUT_TAG)
 from playback import PlaybackPaused, MotionGuard, SPEEDS, SENSITIVITIES, preferences, motion_frames
-from time_saved import TimeSavedStore, estimate_step_human_seconds, format_duration
+from time_saved import TimeSavedStore, estimate_run_human_seconds, estimate_step_human_seconds, format_duration
 from celebration import CelebrationOverlay, TimeSavedMixin
+from desk import DeskMixin
+from ears import EarsMixin, settings as ears_settings
 
 if sys.platform == "win32":
     try:
@@ -80,7 +85,7 @@ STYLE_LABELS = {
     "explore": "Explore",
     "rigid": "Rigid",
 }
-PALETTE = ["#1D4ED8", "#0284C7", "#0D9488", "#4F46E5"]
+PALETTE = [look.DEEP_TEAL, "#0a7f9c", "#167a63", "#2c6fa6"]
 CHROMA_KEY = "#01FF01"
 
 
@@ -156,14 +161,19 @@ class ScreenOverlay:
         c.create_rectangle(*card, fill=CHROMA_KEY, outline="")
 
 
-class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
+class WaymarkFloatingApp(LibraryMixin, TransferMixin, DeskMixin, EarsMixin, TimeSavedMixin):
     def __init__(self):
         self.app_version = VERSION
         self.app_info = dict(APP_INFO)
         self.root = tk.Tk()
         self.root.title(f"Waymark {VERSION}")
         self.root.resizable(False, False)
-        self.root.configure(bg="#111827")
+        self.root.configure(bg=look.MAT)
+        look.setup(self.root)
+        try:
+            self.root.iconbitmap(default=str(family.ASSETS / "loop" / "app.ico"))
+        except tk.TclError:
+            pass
         self.root.attributes("-topmost", True)
         if sys.platform == "win32":
             self.root.overrideredirect(True)
@@ -174,6 +184,9 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
         self.celebration = CelebrationOverlay(self.root, self.screen_w, self.screen_h)
         self.celebration_queue = deque()
         self.time_saved = TimeSavedStore(os.path.join(BASE_DIR, "time-saved.json"))
+        self.time_saved.deliver_postcards()
+        self.met_loop = False
+        self.dictation = ears_settings(None)
         self.ui_state_path = os.path.join(BASE_DIR, "ui-state.json")
 
         self.mouse_ctrl = mouse.Controller()
@@ -206,7 +219,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
 
         self.ov_ghosts = []
         self.ov_active = []
-        self.ov_color = "#1D4ED8"
+        self.ov_color = PALETTE[0]
         self.ov_dashed = False
         self.ov_markers = []
         self.ov_cursor = None
@@ -215,7 +228,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
         self.state = {
             "mode": "idle",
             "status": "Ready",
-            "sub": self._default_sub(),
+            "sub": None,
             "current_rep": 0,
             "total_reps": 1,
         }
@@ -228,9 +241,8 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
         self.repeat_count = 1
         self.style_index = 0
         self.collapsed = False
-        self.drag_origin = (0, 0)
+        self.drag_origin, self.press, self.dragged = (0, 0), (0, 0), False
         self._load_ui_state()
-        self.state["sub"] = self._default_sub()
 
         self._build_ui()
         self.root.update_idletasks()
@@ -240,14 +252,27 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
         y = max(48, self.screen_h - h - 72)
         self.root.geometry(f"+{x}+{y}")
         self.root.lift()
+        look.frame_window(self.root, corners=True)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self._tick_ui()
 
-    def _default_sub(self) -> str:
-        if self.take:
-            prefix = f"{self.active_profile_name} · " if self.active_profile_name else ""
-            return f"{prefix}{len(self.take['clicks'])} steps ready · recorded timing"
-        return "Click Test to verify, or Record to teach a task"
+    def _ready_fact(self):
+        """One true thing about the loaded job. Counted again only when something changed."""
+        record, take = self.time_saved.record, self.take
+        done = record["jobs"].get(self.active_profile_id)
+        key = (id(take), self.repeat_count, self.active_profile_id, done and done["runs"], len(record["postcardsRead"]))
+        if getattr(self, "_fact", (None,))[0] != key:
+            if family.unread(record):
+                fact = family.mail_fact(record)
+            elif not take:
+                fact = "Press Record, do the job, press Done."
+            elif done and done["runs"]:
+                fact = f"This job saved you {format_duration(done['savedSeconds'])} in {family.count(done['runs'], 'run')}."
+            else:
+                saved = estimate_run_human_seconds(take["clicks"], self.repeat_count)
+                fact = f"{family.count(self.repeat_count, 'round')} would save you about {format_duration(saved)}."
+            self._fact = (key, fact)
+        return self._fact[1]
 
     def _load_ui_state(self):
         try:
@@ -257,6 +282,8 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
             return
         if not isinstance(data, dict):
             return
+        self.met_loop = data.get("metLoop") is True
+        self.dictation = ears_settings(data.get("dictation"))
         style = data.get("style")
         if style in STYLES:
             self.style_index = STYLES.index(style)
@@ -278,7 +305,9 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
         idx = getattr(self, "style_index", 0)
         style = STYLES[idx] if 0 <= idx < len(STYLES) else STYLES[0]
         try:
-            atomic_json(path, dict(style=style, activeProfileId=getattr(self, "active_profile_id", None)))
+            atomic_json(path, dict(style=style, activeProfileId=getattr(self, "active_profile_id", None),
+                                   metLoop=getattr(self, "met_loop", False),
+                                   dictation=getattr(self, "dictation", None)))
         except OSError:
             pass
 
@@ -309,143 +338,112 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
                 pass
         return None
 
-    def _make_btn(self, parent, text, cmd, bg="#1F2937", fg="#F9FAFB", font=("TkDefaultFont", 9, "bold"), padx=9, pady=5):
-        btn = tk.Label(parent, text=text, bg=bg, fg=fg, font=font, padx=padx, pady=pady, cursor="hand2", anchor="center")
-        btn._base_bg = bg
-        def on_enter(_e):
-            if btn._base_bg == "#1F2937":
-                btn.config(bg="#374151")
-        def on_leave(_e):
-            btn.config(bg=btn._base_bg)
-        def on_press(_e):
-            btn.config(relief="sunken")
-        def on_release(_e):
-            btn.config(relief="flat", bg=btn._base_bg)
+    CARD_SIZE, MINI_SIZE = (362, 406), (256, 48)
+
+    def _btn(self, parent, text, cmd, x, y, width, height=28, size=12, behind=look.MAT, quiet=False, **style):
+        def press():
             if self.root.focus_get() == self.repeat_field:
                 self.root.focus_set()
             cmd()
             self._apply_ui()
-        btn.bind("<Enter>", on_enter)
-        btn.bind("<Leave>", on_leave)
-        btn.bind("<ButtonPress-1>", on_press)
-        btn.bind("<ButtonRelease-1>", on_release)
-        return btn
-
-    def _style_btn(self, btn, text=None, bg=None, fg=None):
-        if text is not None:
-            btn.config(text=text)
-        if bg is not None:
-            btn._base_bg = bg
-            btn.config(bg=bg)
-        if fg is not None:
-            btn.config(fg=fg)
+        if quiet:
+            style = dict(fill=behind, ink=look.MUTE, **style)
+        b = look.pill(parent, text, press, width, height, behind=behind, size=size, quiet=quiet, **style)
+        parent.create_window(px(x), px(y), anchor="nw", window=b)
+        return b
 
     def _build_ui(self):
-        self.card = tk.Frame(self.root, bg="#111827", highlightbackground="#374151", highlightthickness=1, padx=12, pady=10)
-        self.card.pack(fill="both", expand=True)
+        """The card, in the same design coordinates as on the Mac. Loop stands inside it here."""
+        def surface(size):
+            c = tk.Canvas(self.root, width=px(size[0]), height=px(size[1]), bg=look.MAT, highlightthickness=0)
+            c.create_image(0, 0, anchor="nw", image=look.mat(px(size[0]), px(size[1]), border=True))
+            for event, handler in (("<ButtonPress-1>", self._start_drag), ("<B1-Motion>", self._on_drag), ("<ButtonRelease-1>", self._finish_drag)):
+                c.bind(event, handler)
+            return c
 
-        top = tk.Frame(self.card, bg="#111827")
-        top.pack(fill="x")
-        top.bind("<ButtonPress-1>", self._start_drag)
-        top.bind("<B1-Motion>", self._on_drag)
+        c = self.card = surface(self.CARD_SIZE)
+        c.pack()
 
-        title = tk.Label(top, text=f"Waymark {VERSION}", bg="#111827", fg="#FFFFFF", font=("TkDefaultFont", 10, "bold"))
-        title.pack(side="left")
-        title.bind("<ButtonPress-1>", self._start_drag)
-        title.bind("<B1-Motion>", self._on_drag)
+        def text(x, y, size, ink, kind="text", width=0, **where):
+            return c.create_text(px(x), px(y), anchor="nw", fill=ink, font=look.font(size, kind), width=px(width), **where)
 
-        self.status_lbl = tk.Label(top, text="Ready", bg="#111827", fg="#93C5FD", font=("TkDefaultFont", 9))
-        self.status_lbl.pack(side="left", padx=(10, 0))
-        self.status_lbl.bind("<ButtonPress-1>", self._start_drag)
-        self.status_lbl.bind("<B1-Motion>", self._on_drag)
+        def box(x, y, w, h, radius, fill, square=""):
+            return c.create_image(px(x), px(y), anchor="nw", image=look.rounded(px(w), px(h), px(radius), fill, square=square))
 
-        self._make_btn(top, "×", self.on_close, bg="#111827", fg="#9CA3AF", padx=5, pady=1).pack(side="right")
-        self._make_btn(top, "–", self.toggle_collapse, bg="#111827", fg="#9CA3AF", padx=5, pady=1).pack(side="right")
+        self.loop_item = c.create_image(px(70), px(76), image=look.picture("loop/calm", 140))
+        c.itemconfig(text(142, 9, 27, look.TEAL, "dots"), text="Loop")
+        self._btn(c, "i", self.on_about, 262, 12, 26, 26, quiet=True)
+        self.ears_btn = self._btn(c, "\ue720", self.on_ears_menu, 234, 12, 26, 26, size=14, quiet=True)
+        self.ears_btn.face = look.font(14, "icon")
+        self.ears_btn.paint()
+        self._btn(c, "–", self.toggle_collapse, 290, 12, 26, 26, size=15, quiet=True)
+        self._btn(c, "×", self.on_close_button, 320, 12, 26, 26, size=16, quiet=True)
+        self.dot_item = c.create_image(px(144), px(49), anchor="nw")
+        self.status_item = text(157, 44, 12, look.TEAL, "bold")
+        box(140, 68, 208, 72, 15, look.UP, "bl")  # the square corner points at Loop
+        self.line_item = text(150, 74, 13, look.TEXT, "bold")
+        self.sub_item = text(150, 94, 11.5, look.SOFT, width=192)
 
-        self._make_btn(top, "About", self.on_about, bg="#111827", fg="#9CA3AF", padx=5, pady=1).pack(side="right")
+        box(12, 150, 338, 96, 18, look.CARD)
+        self.job_btn = self._btn(c, "", self.on_job_menu, 22, 159, 170, 29, size=13, behind=look.CARD)
+        self.library_btn = self._btn(c, "Jobs", self.on_library, 198, 159, 66, 29, behind=look.CARD)
+        self.areas_btn = self._btn(c, "Areas", self.on_steps, 270, 159, 70, 29, behind=look.CARD)
+        self.feed_item = text(26, 194, 11.5, "#d4dddc")
+        self.track_item = c.create_image(px(28), px(236), anchor="nw", image=look.rounded(px(306), px(4), px(2), look.UP), state="hidden")
+        self.fill_item = c.create_image(px(28), px(236), anchor="nw", state="hidden")
 
-        self.sub_lbl = tk.Label(self.card, text="", bg="#111827", fg="#9CA3AF", font=("TkDefaultFont", 8), anchor="w")
-        self.sub_lbl.pack(fill="x", pady=(4, 8))
-
-        row1 = tk.Frame(self.card, bg="#111827")
-        row1.pack(fill="x")
-        self.run_btn = self._make_btn(row1, "Start", self.on_run_or_pause, bg="#1D4ED8", fg="#FFFFFF", padx=12, pady=6)
-        self.run_btn.pack(side="left", fill="x", expand=True)
-        self.stop_btn = self._make_btn(row1, "Stop", self.on_stop, bg="#1F2937", fg="#E5E7EB", padx=10, pady=6)
-        self.stop_btn.pack(side="left", padx=(6, 0))
-        self.rec_btn = self._make_btn(row1, "Record", self.on_toggle_record, bg="#1F2937", fg="#FCA5A5", padx=10, pady=6)
-        self.rec_btn.pack(side="left", padx=(6, 0))
-
-        self.recovery_row = tk.Frame(self.card, bg="#111827")
-        tk.Label(self.recovery_row, text="Check target before continuing", bg="#111827", fg="#FCD34D", font=("TkDefaultFont", 8)).pack(side="left")
-        self._make_btn(self.recovery_row, "Restart flow", self.on_restart, padx=7, pady=2).pack(side="right")
-        row2 = tk.Frame(self.card, bg="#111827")
-        self.repeat_row = row2
-        row2.pack(fill="x", pady=(8, 0))
-        tk.Label(row2, text="Repeat", bg="#111827", fg="#D1D5DB", font=("TkDefaultFont", 8)).pack(side="left")
-        self._make_btn(row2, "−", lambda: self.adjust_repeat(-1), bg="#1F2937", fg="#FFFFFF", padx=6, pady=2).pack(side="left", padx=(6, 0))
+        self.run_btn = self._btn(c, "Start", self.on_run_or_pause, 12, 256, 150, 40, size=14)
+        self.stop_btn = self._btn(c, "Stop", self.on_stop, 170, 256, 70, 40, size=13)
+        self.rec_btn = self._btn(c, "Record", self.on_record_or_restart, 248, 256, 102, 40, size=13)
+        c.itemconfig(text(16, 311, 11.5, look.MUTE), text="Rounds")
+        minus = self._btn(c, "−", lambda: self.adjust_repeat(-1), 64, 305, 28, 28, size=15)
         self.repeat_text = tk.StringVar(value=str(self.repeat_count))
-        self.repeat_field = tk.Entry(row2, textvariable=self.repeat_text, justify="center",
-                                     bg="#1F2937", fg="white", insertbackground="white",
-                                     font=("TkFixedFont", 9), width=4, validate="key", invalidcommand=self.root.bell,
-                                     validatecommand=(self.root.register(self._validate_repeat), "%P"))
-        self.repeat_field.pack(side="left")
+        self.repeat_field = tk.Entry(c, textvariable=self.repeat_text, justify="center", relief="flat", bd=0, highlightthickness=0,
+                                     bg=look.MAT, disabledbackground=look.MAT, fg=look.TEXT, disabledforeground=look.MUTE,
+                                     insertbackground=look.TEXT, font=look.font(13, "bold"), width=3, validate="key",
+                                     invalidcommand=self.root.bell, validatecommand=(self.root.register(self._validate_repeat), "%P"))
+        c.create_window(px(110), px(319), window=self.repeat_field, width=px(34), height=px(22))
         # The borderless Windows card may not receive keyboard focus on click.
         self.repeat_field.bind("<Button-1>", lambda event: self.repeat_field.focus_force()
                                if self.state["mode"] == "idle" else None)
         self.repeat_field.bind("<Return>", lambda event: self.root.focus_set())
         self.repeat_field.bind("<FocusOut>", lambda event: self.repeat_text.set(str(self.repeat_count)))
-        self._make_btn(row2, "+", lambda: self.adjust_repeat(1), bg="#1F2937", fg="#FFFFFF", padx=6, pady=2).pack(side="left")
-        self.style_btn = self._make_btn(row2, f"Style: {STYLE_LABELS[STYLES[self.style_index]]}", self.cycle_style, bg="#1F2937", fg="#E5E7EB", font=("TkDefaultFont", 8), padx=8, pady=3)
-        self.style_btn.pack(side="right")
+        plus = self._btn(c, "+", lambda: self.adjust_repeat(1), 128, 305, 28, 28, size=15)
+        self.style_btn = self._btn(c, STYLE_LABELS[STYLES[self.style_index]], self.cycle_style, 164, 305, 84, 28, size=11.5)
+        self.speed_btn = self._btn(c, self._speed_label(), self.on_speed_menu, 254, 305, 96, 28, size=11.5)
 
-        self.settings_row = tk.Frame(self.card, bg="#111827")
-        self.settings_row.pack(fill="x", pady=(8, 0))
-        self.speed_btn = self._make_btn(self.settings_row, self._speed_label(), self.on_speed_menu, font=("TkDefaultFont", 8), padx=8, pady=3)
-        self.speed_btn.pack(side="left")
-        self.sensitivity_btn = self._make_btn(self.settings_row, self._sensitivity_label(), self.on_sensitivity_menu, font=("TkDefaultFont", 8), padx=8, pady=3)
-        self.sensitivity_btn.pack(side="right")
-
-        row3 = tk.Frame(self.card, bg="#111827")
-        row3.pack(fill="x", pady=(8, 0))
-        self._make_btn(row3, "Test", self.on_test, bg="#1F2937", fg="#E5E7EB", font=("TkDefaultFont", 8), padx=7, pady=2).pack(side="left")
+        self.saved_btn = self._btn(c, "", self.on_time_saved, 12, 341, 236, 28, fill=look.CARD)
+        self.mail_btn = self._btn(c, "Home", self.on_family_wall, 254, 341, 96, 28, size=11.5, fill=look.CARD, ink=look.HOME)
+        self.test_btn = self._btn(c, "Test", self.on_test, 10, 373, 53, 26, quiet=True)
+        self.lines_btn = None
         if self.overlay.enabled:
-            self.lines_btn = self._make_btn(row3, "Lines: On", self.on_toggle_lines, bg="#1F2937", fg="#E5E7EB", font=("TkDefaultFont", 8), padx=7, pady=2)
-            self.lines_btn.pack(side="left", padx=(5, 0))
-            self._make_btn(row3, "Clear", self.on_clear_lines, bg="#111827", fg="#9CA3AF", font=("TkDefaultFont", 8), padx=4, pady=2).pack(side="left", padx=(3, 0))
-        else:
-            self.lines_btn = None
-        self._make_btn(row3, "Import", self.on_import_flow, bg="#111827", fg="#9CA3AF", font=("TkDefaultFont", 8), padx=4, pady=2).pack(side="left", padx=(3, 0))
-        self._make_btn(row3, "Export", self.on_export_flow, bg="#111827", fg="#9CA3AF", font=("TkDefaultFont", 8), padx=4, pady=2).pack(side="left", padx=(3, 0))
-        row4 = tk.Frame(self.card, bg="#111827")
-        row4.pack(fill="x", pady=(8, 0))
-        for label, command in [("Save profile", self.on_save_profile), ("Library", self.on_library), ("Areas & drags", self.on_steps)]:
-            self._make_btn(row4, label, command, padx=7, pady=3).pack(side="left", padx=(0, 5))
+            self.lines_btn = self._btn(c, "Lines: On", self.on_toggle_lines, 64, 373, 78, 26, quiet=True)
+            self._btn(c, "Clear", self.on_clear_lines, 144, 373, 55, 26, quiet=True)
+        self.import_btn = self._btn(c, "Import", self.on_import_flow, 203, 373, 66, 26, quiet=True)
+        self.save_btn = self._btn(c, "Save as", self.on_save_profile, 271, 373, 78, 26, quiet=True)
+        self.idle_btns = [minus, plus, self.style_btn, self.speed_btn, self.job_btn, self.library_btn, self.mail_btn, self.import_btn, self.test_btn, self.ears_btn]
 
-        self.time_saved_btn = self._make_btn(
-            self.card, self._time_saved_badge_text(), self.on_time_saved,
-            bg="#1E293B", fg="#FDE047", font=("TkDefaultFont", 8, "bold"), padx=8, pady=4
-        )
-        self.time_saved_btn.pack(fill="x", pady=(8, 0))
+        m = self.mini = surface(self.MINI_SIZE)
+        self.mini_loop = m.create_image(px(30), px(24), image=look.picture("loop/calm", 46))
+        self.mini_text = m.create_text(px(60), px(24), anchor="w", fill=look.TEXT, font=look.font(12, "bold"))
+        self.mini_play_btn = self._btn(m, "▶", self.on_run_or_pause, 215, 7, 34, 34)
 
-        self.mini = tk.Frame(self.root, bg="#111827", highlightbackground="#374151", highlightthickness=1, padx=8, pady=5)
-        self.mini_lbl = tk.Label(self.mini, text="Waymark · Ready", bg="#111827", fg="#FFFFFF",
-                                 font=("TkDefaultFont", 9, "bold"), cursor="hand2")
-        self.mini_lbl.pack(side="left", padx=(2, 8))
-        self.mini_play_btn = self._make_btn(self.mini, "▶", self.on_run_or_pause, bg="#1D4ED8", fg="#FFFFFF",
-                                            font=("TkDefaultFont", 9, "bold"), padx=7, pady=2)
-        self.mini_play_btn.pack(side="right")
-        for widget in (self.mini, self.mini_lbl):
-            widget.bind("<ButtonPress-1>", self._start_drag)
-            widget.bind("<B1-Motion>", self._on_drag)
-            widget.bind("<ButtonRelease-1>", self._finish_drag)
+        self.mood, self.mood_since, self.loop_line = None, time.monotonic(), ""
+        self.pose, self.pose_until, self.next_blink = "calm", 0.0, time.monotonic() + 4
+        self.motion = look.wants_motion()
 
     def _finish_drag(self, event):
-        if not self.dragged:
+        if self.dragged:
+            return
+        if self.collapsed:
             self.toggle_collapse()
+        elif event.x < px(138) and event.y < px(146):
+            self.poke_loop()
+        elif getattr(self, "full_sub", None) and px(140) < event.x < px(348) and px(68) < event.y < px(140):
+            messagebox.showinfo("Loop", self.full_sub, parent=self.root)  # the bubble had to shorten this
 
     def _start_drag(self, event):
-        self._request_pause('Waymark moved')
+        self._request_pause('You picked me up')
         self.dragged = False
         self.press = (event.x_root, event.y_root)
         self.drag_origin = (event.x_root - self.root.winfo_x(), event.y_root - self.root.winfo_y())
@@ -462,16 +460,13 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
         self.root.geometry(f"+{int(nx)}+{int(ny)}")
 
     def toggle_collapse(self):
+        """Fold up towards the bottom right corner, where the card usually lives."""
+        right, bottom = self.root.winfo_x() + self.root.winfo_width(), self.root.winfo_y() + self.root.winfo_height()
         self.collapsed = not self.collapsed
-        if self.collapsed:
-            self.card.pack_forget()
-            self.mini.pack(fill="both", expand=True)
-        else:
-            self.mini.pack_forget()
-            self.card.pack(fill="both", expand=True)
-
+        (self.card if self.collapsed else self.mini).pack_forget()
+        (self.mini if self.collapsed else self.card).pack()
         self.root.update_idletasks()
-        self._position(self.root.winfo_x(), self.root.winfo_y())
+        self._position(right - self.root.winfo_reqwidth(), bottom - self.root.winfo_reqheight())
 
     MAX_REPEATS = 500
 
@@ -497,13 +492,13 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
             if self.state["mode"] != "idle":
                 return
         self.style_index = (self.style_index + 1) % len(STYLES)
-        self._style_btn(self.style_btn, text=f"Style: {STYLE_LABELS[STYLES[self.style_index]]}")
+        look.restyle(self.style_btn, text=STYLE_LABELS[STYLES[self.style_index]])
         self._save_ui_state()
 
     def on_toggle_lines(self):
         self.overlay.visible = not self.overlay.visible
         if self.lines_btn:
-            self._style_btn(self.lines_btn, text="Lines: On" if self.overlay.visible else "Lines: Off")
+            look.restyle(self.lines_btn, text="Lines: On" if self.overlay.visible else "Lines: Off")
         self.dirty_overlay = True
 
     def on_clear_lines(self):
@@ -534,58 +529,175 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
         if dirty:
             self.overlay.redraw(ghosts, active, color, dashed, markers, cursor, self.win_bounds)
 
-        mode = st["mode"]
-        field_state = "normal" if mode == "idle" else "disabled"
+        mode, now = st["mode"], time.monotonic()
+        idle, ready = mode == "idle", bool(self.take and self.take.get("clicks"))
+        record = self.time_saved.record
+        field_state = "normal" if idle else "disabled"
         if self.repeat_field.cget("state") != field_state:
             self.repeat_field.config(state=field_state)
-        self.status_lbl.config(text=st["status"])
-        self.sub_lbl.config(text=st["sub"])
-        self.mini_lbl.config(text=f"Waymark · {st['status']}")
-        if hasattr(self, "time_saved_btn"):
-            self._style_btn(self.time_saved_btn, text=self._time_saved_badge_text())
 
-        if mode == "recording":
-            self.status_lbl.config(fg="#FCA5A5")
-            self._style_btn(self.rec_btn, text="Done", bg="#DC2626", fg="#FFFFFF")
-            self._style_btn(self.run_btn, text="Start", bg="#1F2937", fg="#6B7280")
-            if hasattr(self, "mini_play_btn"):
-                self._style_btn(self.mini_play_btn, text="■", bg="#DC2626", fg="#FFFFFF")
+        # What a finished run says stays for a while. Then the mail gets its turn.
+        if idle and self.mood == "done" and now - self.mood_since > 8 and family.unread(record):
+            self._set_state(status="Ready", sub=None)
+            st.update(status="Ready", sub=None)
+        status, sub = st["status"], st["sub"]
+        if mode in ("recording", "paused", "testing"):
+            mood = mode
         elif mode in ("running", "resuming"):
-            self.status_lbl.config(fg="#6EE7B7")
-            self._style_btn(self.rec_btn, text="Record", bg="#1F2937", fg="#6B7280")
-            self._style_btn(self.run_btn, text="Pause", bg="#B45309", fg="#FFFFFF")
-            if hasattr(self, "mini_play_btn"):
-                self._style_btn(self.mini_play_btn, text="❚❚", bg="#B45309", fg="#FFFFFF")
-        elif mode == "paused":
-            self.status_lbl.config(fg="#FCD34D")
-            self._style_btn(self.rec_btn, text="Record", bg="#1F2937", fg="#6B7280")
-            self._style_btn(self.run_btn, text="Retry step" if st.get("retry_step") else "Resume", bg="#1D4ED8", fg="#FFFFFF")
-            if hasattr(self, "mini_play_btn"):
-                self._style_btn(self.mini_play_btn, text="▶", bg="#1D4ED8", fg="#FFFFFF")
-        elif mode == "testing":
-            self.status_lbl.config(fg="#93C5FD")
-            self._style_btn(self.run_btn, text="Testing…", bg="#1F2937", fg="#9CA3AF")
-            if hasattr(self, "mini_play_btn"):
-                self._style_btn(self.mini_play_btn, text="■", bg="#1F2937", fg="#FFFFFF")
+            mood = "running"
+        elif mode == "stopping" or status == "Stopped":
+            mood = "stopped"
+        elif status.startswith("Done"):
+            mood = "done"
+        elif status in ("Stuck", "Error", "Cannot start", "Unsaved"):
+            mood = "stuck"
         else:
-            self.status_lbl.config(fg="#93C5FD")
-            self._style_btn(self.rec_btn, text="Record", bg="#1F2937", fg="#FCA5A5")
-            label = f"Start {self.repeat_count}×" if self.repeat_count > 1 else "Start"
-            self._style_btn(self.run_btn, text=label, bg="#1D4ED8" if self.take else "#1F2937", fg="#FFFFFF" if self.take else "#9CA3AF")
-            if hasattr(self, "mini_play_btn"):
-                self._style_btn(self.mini_play_btn, text="▶", bg="#1D4ED8" if self.take else "#1F2937", fg="#FFFFFF" if self.take else "#9CA3AF")
+            mood = "mail" if sub is None and family.unread(record) else "ready" if ready else "empty"
+        self._speak(mood, now)
+        color = {"recording": look.REC, "paused": look.WARN, "stuck": look.WARN}.get(mood, look.TEAL)
 
-        if mode == 'paused':
-            if not self.recovery_row.winfo_manager():
-                self.recovery_row.pack(fill='x', pady=(8, 0), before=self.repeat_row)
-        elif self.recovery_row.winfo_manager():
-            self.recovery_row.pack_forget()
+        sub = self._ready_fact() if sub is None else sub
+        short = look.fit(sub, 11.5, 335) if sub != getattr(self, "_long_sub", None) else self._short_sub
+        self._long_sub, self._short_sub, self.full_sub = sub, short, sub if short != sub else None
+        c = self.card
+        self._say(c, self.status_item, status, color)
+        c.itemconfig(self.dot_item, image=look.rounded(px(8), px(8), px(4), color))
+        self._say(c, self.line_item, self.loop_line)
+        self._say(c, self.sub_item, short)
+        self._say(c, self.feed_item, self._feed(st, mode))
+        self._say(self.mini, self.mini_text, "Mail from home" if mood == "mail" else status, look.HOME if mood == "mail" else look.TEXT)
+
+        share = 0.0
+        if mode in ("running", "resuming", "paused"):
+            steps = max(1, st.get("total_steps", 1))
+            share = clamp((st["current_rep"] - 1 + (st.get("current_step", 1) - 1) / steps) / max(1, st["total_reps"]), 0, 1)
+        c.itemconfig(self.track_item, state="hidden" if idle or mode in ("recording", "testing") else "normal")
+        width = px(306 * share)
+        c.itemconfig(self.fill_item, state="normal" if width >= px(4) else "hidden")
+        if width >= px(4):
+            c.itemconfig(self.fill_item, image=look.rounded(width, px(4), px(2), look.TEAL))
+
+        go, wait, rest = (look.TEAL, look.INK), (look.WARN, look.WARN_INK), (look.UP, look.MUTE)
+        if mode == "recording":
+            run, rec, play = ("Start", *rest, False), ("Done", look.REC, look.REC_INK, True), ("■", look.REC, look.REC_INK, True)
+        elif mode in ("running", "resuming"):
+            run, rec, play = ("Pause", *wait, True), ("Record", *rest, False), ("❚❚", *wait, True)
+        elif mode == "paused":
+            run = ("Retry step" if st.get("retry_step") else "Resume", *go, True)
+            rec, play = ("Restart", look.UP, look.TEXT, True), ("▶", *go, True)
+        elif mode in ("testing", "stopping"):
+            run, rec = ("Testing" if mode == "testing" else "Stopping", *rest, False), ("Record", *rest, False)
+            play = ("■", look.UP, look.TEXT, mode == "testing")
+        else:
+            run = (f"Start {self.repeat_count}×" if self.repeat_count > 1 else "Start", *go, ready)
+            rec, play = ("Record", look.UP, look.REC, True), ("▶", *go, ready)
+        for button, (label, fill, ink, enabled) in ((self.run_btn, run), (self.rec_btn, rec), (self.mini_play_btn, play)):
+            look.restyle(button, label, fill, ink, enabled)
+        look.restyle(self.stop_btn, enabled=mode not in ("idle", "stopping"))
+        for button in self.idle_btns:
+            look.restyle(button, enabled=idle)
+        look.restyle(self.save_btn, enabled=idle and ready)
+        look.restyle(self.areas_btn, enabled=idle and ready)
+
+        name = self.active_profile_name or ("Unsaved job" if self.take else "No job yet")
+        if name != getattr(self, "_job_name", None):
+            self._job_name = name
+            look.restyle(self.job_btn, text=look.fit(name, 13, 126, "bold") + " ▾")
+        unread = len(family.unread(record))
+        look.restyle(self.mail_btn, f"Mail · {unread}" if unread else "Home", look.HOME if unread else look.CARD,
+                     look.HOME_INK if unread else look.HOME)
+        upcoming = self.time_saved.next_milestone()
+        look.restyle(self.saved_btn, f"Saved {format_duration(record['totalSavedSeconds'], compact=True)}   ·   " + (
+            f"{upcoming['milestone'].badge} next, {int(upcoming['progress'] * 100)}%" if upcoming else "and counting"), ink=look.TEAL)
+
+    @staticmethod
+    def _say(canvas, item, text, color=None):
+        if canvas.itemcget(item, "text") != text:
+            canvas.itemconfig(item, text=text)
+        if color and canvas.itemcget(item, "fill") != color:
+            canvas.itemconfig(item, fill=color)
+
+    def _speak(self, mood, now):
+        """Loop keeps one line and one pose for as long as a mood lasts."""
+        if mood != self.mood:
+            self.mood, self.mood_since = mood, now
+            self.loop_line = family.line(mood, self.loop_line)
+            self.pose_until = now + 4 if mood == "done" else 0
+        elif mood in ("ready", "done", "empty") and now - self.mood_since > 180 and not self.collapsed:
+            self.mood_since = now  # With nothing to do, his thoughts go home.
+            self.loop_line = family.line("homesick", self.loop_line)
+        busy = mood in ("running", "testing")
+        pose = "cheer" if now < self.pose_until else "focus" if busy or mood == "recording" else "blink" if mood == "paused" else "calm"
+        if pose == "calm" and self.motion:
+            if now > self.next_blink + 0.14:
+                self.next_blink = now + 3 + 3 * (now % 1)
+            elif now > self.next_blink:
+                pose = "blink"
+        if pose != self.pose:
+            self.pose = pose
+            self.card.itemconfig(self.loop_item, image=look.picture("loop/" + pose, 140))
+            self.mini.itemconfig(self.mini_loop, image=look.picture("loop/" + pose, 46))
+        if self.motion:
+            lift = abs(math.sin(now * 5.2)) * 5 if pose == "cheer" else math.sin(now * 3.4) * 2 if busy else 0
+            self.card.coords(self.loop_item, px(70), px(76) - round(lift * px(100) / 100))
+
+    def poke_loop(self):
+        if self.state["mode"] != "idle":
+            return
+        now = time.monotonic()
+        self.loop_line = family.line("poke" if int(now * 10) % 2 else "homesick", self.loop_line)
+        self.mood_since, self.pose_until = now, now + 1.1
+
+    def _feed(self, st, mode):
+        """Two lines about the job in hand: what just happened, or what comes next."""
+        if mode == "recording":
+            with self.rec_lock:
+                total, last = len(self.rec_clicks), [dict(step) for step in self.rec_clicks[-2:]]
+            return "\n".join(step_summary(step, total - len(last) + n + 1) for n, step in enumerate(last)) or \
+                "Waiting for your first click or key."
+        steps = self.take["clicks"] if self.take else []
+        if not steps:
+            return "No job loaded.\nRecord one and its steps show up here."
+        if mode in ("running", "resuming", "paused") and "current_step" in st:
+            index = min(st["current_step"], len(steps))
+            upcoming = (step_summary(steps[index], index + 1) if index < len(steps) else
+                        f"Round {st['current_rep'] + 1} of {st['total_reps']}" if st["current_rep"] < st["total_reps"] else "Finish")
+            return f"Now   {step_summary(steps[index - 1], index)}\nNext   {upcoming}"
+        key = (id(self.take), len(steps))
+        if getattr(self, "_overview", (None,))[0] != key:
+            clicks = [step for step in steps if (step.get("kind") or "click") == "click"]
+            parts = (family.count(len(steps), "step"), family.count(len(clicks), "click"),
+                     family.count(sum(bool(step.get("markedArea")) for step in clicks), "area"))
+            self._overview = (key, "   ·   ".join(parts) + "\nFirst   " + step_summary(steps[0], 1))
+        return self._overview[1]
+
+    def on_record_or_restart(self):
+        if self.state["mode"] == "paused":
+            self.on_restart()
+        else:
+            self.on_toggle_record()
+
+    def on_close_button(self):
+        self.root.after_idle(self.on_close)  # let the click finish before its button goes away
+
+    def on_job_menu(self):
+        if self.state["mode"] != "idle":
+            return
+        menu = tk.Menu(self.root, tearoff=False)
+        for profile in self.profiles.list()[0][:20]:
+            mark = "✓ " if profile["id"] == self.active_profile_id else ""
+            menu.add_command(label=mark + profile["name"], command=lambda job=profile: self._load_job(job))
+        if menu.index("end") is None:
+            menu.add_command(label="No saved jobs yet", state="disabled")
+        menu.add_separator()
+        enabled = "normal" if self.take else "disabled"
+        menu.add_command(label="Save as…", command=self.on_save_profile, state=enabled)
+        menu.add_command(label="Export…", command=self.on_export_flow, state=enabled)
+        menu.add_command(label="All jobs…", command=self.on_library)
+        menu.tk_popup(self.root.winfo_pointerx(), self.root.winfo_pointery())
 
     def _speed_label(self):
-        return f'Speed: {self.playback_speed:g}×'
-
-    def _sensitivity_label(self):
-        return f'Mouse: {self.mouse_sensitivity.title()}'
+        return f'Speed {self.playback_speed:g}× ▾'
 
     def _save_preferences(self, speed=None, sensitivity=None):
         if self.state['mode'] != 'idle':
@@ -597,29 +709,22 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
         try:
             atomic_json(self.preferences_path, dict(speed=speed, sensitivity=sensitivity))
         except OSError as exc:
-            self._set_state(sub=f'Could not save playback settings: {exc}')
+            self._set_state(sub=f'I could not note that setting: {exc}')
             return
         self.playback_speed, self.mouse_sensitivity = speed, sensitivity
-        self._style_btn(self.speed_btn, text=self._speed_label())
-        self._style_btn(self.sensitivity_btn, text=self._sensitivity_label())
+        look.restyle(self.speed_btn, text=self._speed_label())
 
     def on_speed_menu(self):
         if self.state['mode'] != 'idle':
             return
         menu = tk.Menu(self.root, tearoff=False)
-        menu.add_command(label='Pointer travel only · waits and drags keep timing', state='disabled')
+        menu.add_command(label='Pointer speed · waits and drags keep their timing', state='disabled')
         menu.add_separator()
         for speed, label in zip(SPEEDS, ('Slower', 'Normal', 'A little faster', 'Fast')):
             prefix = '✓ ' if speed == self.playback_speed else ''
             menu.add_command(label=f'{prefix}{speed:g}× · {label}', command=lambda value=speed: self._save_preferences(speed=value))
-        menu.tk_popup(self.root.winfo_pointerx(), self.root.winfo_pointery())
-
-    def on_sensitivity_menu(self):
-        if self.state['mode'] != 'idle':
-            return
-        menu = tk.Menu(self.root, tearoff=False)
-        menu.add_command(label='Mouse movement pauses · Escape always stops', state='disabled')
         menu.add_separator()
+        menu.add_command(label='I pause when you move the mouse · Escape always stops', state='disabled')
         for key, description in [('strict', 'Small deliberate movement'), ('balanced', 'Ignore brief bumps'), ('tolerant', 'Larger deliberate movement')]:
             prefix = '✓ ' if key == self.mouse_sensitivity else ''
             menu.add_command(label=f'{prefix}{key.title()} · {description}', command=lambda value=key: self._save_preferences(sensitivity=value))
@@ -668,7 +773,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
                 return
         self.stop_event.clear()
         self.pause_event.set()
-        self._set_state(mode="testing", status="Testing", sub="Testing the selected movement style and speed · no clicks")
+        self._set_state(mode="testing", status="Testing", sub="Drawing a sample curve beside this card. No clicks.")
         threading.Thread(target=self._test_worker, daemon=True).start()
 
     def _test_worker(self):
@@ -679,7 +784,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
         with self.lock:
             self.ov_active = [start]
             self.ov_markers = []
-            self.ov_color = "#1D4ED8"
+            self.ov_color = PALETTE[0]
             self.ov_dashed = False
             self.ov_cursor = start
             self.dirty_overlay = True
@@ -692,7 +797,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
                     with self.lock:
                         self.ov_cursor = None
                         self.dirty_overlay = True
-                    self._set_state(mode='idle', status='Stopped', sub='Test stopped')
+                    self._set_state(mode='idle', status='Stopped', sub='Test stopped.')
                     return
                 self._post_pointer((fx, fy))
                 expected = (fx, fy)
@@ -704,7 +809,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
         with self.lock:
             self.ov_cursor = None
             self.dirty_overlay = True
-        self._set_state(mode="idle", status="Ready", sub="Working — cursor movement verified")
+        self._set_state(mode="idle", status="Ready", sub="The hand works. That was a test, no clicks.")
 
     def on_toggle_record(self):
         with self.lock:
@@ -726,7 +831,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
                         relX=0, relY=0, rectW=0, rectH=0, kind=kind, **extra)
             self.rec_clicks.append(step)
             n = len(self.rec_clicks)
-            self._set_state(status=f'Recording · {n}', sub=f'{n} steps captured · Done saves · keyboard input is recorded')
+            self._set_state(status=f'Recording · {n}', sub='I note keys too, so no passwords. Done ends it.')
             return step
 
     def _start_recording(self):
@@ -739,7 +844,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
         self.clip_sequence = clipboard_sequence()
         self.last_shortcut = 0
         self.on_clear_lines()
-        self._set_state(mode='recording', status='Recording · 0', sub='Clicks, drags, keys and Ctrl+C/X/V · Done saves')
+        self._set_state(mode='recording', status='Recording · 0', sub='Do the job, then press Done. I note keys too, so no passwords.')
 
         def on_move(x, y):
             with self.rec_lock:
@@ -749,7 +854,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
                 self.rec_points.append(dict(x=float(x), y=float(y), t=t))
                 with self.lock:
                     self.ov_active.append((x, y))
-                    self.ov_color = '#DC2626'
+                    self.ov_color = look.DEEP_RED
                     self.dirty_overlay = True
 
         def on_click(x, y, button, pressed):
@@ -764,7 +869,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
                     self.pending_drag = self._record_step('click', button=button.name)
                     self.pending_drag.update(x=float(x), y=float(y))
                     with self.lock:
-                        self.ov_markers.append((x, y, len(self.rec_clicks), '#DC2626'))
+                        self.ov_markers.append((x, y, len(self.rec_clicks), look.DEEP_RED))
                         self.dirty_overlay = True
                 elif self.pending_drag is not None and self.pending_drag['button'] == button.name:
                     if math.dist((x, y), (self.pending_drag['x'], self.pending_drag['y'])) >= 5:
@@ -825,7 +930,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
             for listener in (self.listener, self.keyboard_listener):
                 if listener:
                     listener.stop()
-            self._set_state(mode='idle', status='Error', sub=f'Could not start input recording: {exc}')
+            self._set_state(mode='idle', status='Error', sub=f'I could not start watching: {exc}')
 
     def _stop_recording(self):
         with self.rec_lock:
@@ -841,7 +946,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
             self.listener = None
         if not self.rec_clicks:
             self.on_clear_lines()
-            self._set_state(mode="idle", status="Ready", sub="No input outside Waymark was captured")
+            self._set_state(mode="idle", status="Ready", sub="I saw nothing outside this card. Try again?")
             return
         last_t = max(step.get("endT", step["t"]) for step in self.rec_clicks)
         trimmed = [p for p in self.rec_points if p["t"] <= last_t + 160]
@@ -868,9 +973,9 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
             validate_take(self.take)
             atomic_json(self.take_path, self.take)
         except (OSError, ValueError) as error:
-            self._set_state(mode="idle", status="Unsaved", sub=f"Could not save recording: {error}")
+            self._set_state(mode="idle", status="Unsaved", sub=f"I could not save the recording: {error}")
             return
-        self._set_state(mode="idle", status="Recorded", sub=f"{len(clicks)} steps · Save profile to keep in Library")
+        self._set_state(mode="idle", status="Recorded", sub=f"{family.count(len(clicks), 'step')} noted. Save as keeps it under Jobs.")
         self.on_save_profile()
 
     def on_run_or_pause(self):
@@ -885,7 +990,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
             self.pause_event.set()  # Worker restores focus and handles the countdown.
         elif mode == 'idle':
             if not self.take or not self.take.get('clicks'):
-                self._set_state(sub='Record a flow or choose Import first')
+                self._set_state(sub='Record a job or press Import first.')
                 return
             try:
                 validate_take(self.take)
@@ -896,8 +1001,8 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
                 return
             self.stop_event.clear()
             self.pause_event.set()
-            self._set_state(mode='running', status=f'Running · 1/{self.repeat_count}',
-                            sub='F8 pauses · Escape stops', current_rep=1, total_reps=self.repeat_count)
+            self._set_state(mode='running', status=f'Round 1/{self.repeat_count}',
+                            sub='F8 or your mouse pauses me. Esc stops.', current_step=1, total_steps=len(self.take['clicks']), current_rep=1, total_reps=self.repeat_count)
             threading.Thread(target=self._replay_worker,
                 args=(self.take, dict(self.model), STYLES[self.style_index], self.repeat_count), daemon=True).start()
 
@@ -912,7 +1017,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
                 return
             self.pause_event.clear()
             self.state.update(mode='paused', status='Paused', pause_reason=reason,
-                              sub=f'{reason} · check the target, then Resume · Escape stops')
+                              sub=f'{reason}. Check the target, then Resume.')
 
     def on_stop(self):
         mode = self.state['mode']
@@ -921,7 +1026,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
         elif mode in ('running', 'paused', 'resuming', 'testing'):
             self.stop_event.set()
             self.pause_event.set()
-            self._set_state(mode='stopping', status='Stopping', sub='Releasing held inputs…')
+            self._set_state(mode='stopping', status='Stopping', sub='Letting go of everything.')
 
     def _sleep_interruptible(self, seconds):
         end = time.perf_counter() + seconds
@@ -982,8 +1087,8 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
         retry = bool(context.get('retry_drag'))
         while not self.stop_event.is_set():
             self._set_state(mode='paused', status=f'Paused · step {step_index + 1}/{total_steps}',
-                retry_step=retry, sub=('Drag interrupted · restore the target, then Retry step' if retry else
-                    f'{self.state.get("pause_reason", "Paused")} · Resume or Restart flow · Escape stops'))
+                retry_step=retry, sub=('The drag was interrupted. Put things back, then Retry step.' if retry else
+                    f'{self.state.get("pause_reason", "Paused")}. Resume goes on from here, Restart from step 1.'))
             while not self.pause_event.is_set():
                 if self.stop_event.wait(0.02):
                     return False
@@ -1001,7 +1106,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
                 if not self._point_inside_self(*position):
                     self._post_pointer(position)
                 self.motion_guard.reset()
-                self._set_state(mode='resuming', status='Resuming', sub='Restoring the target · Escape stops')
+                self._set_state(mode='resuming', status='Resuming', sub='Going back to the window. Esc stops.')
                 for count in (3, 2, 1):
                     self._set_state(status=f'Resuming · {count}')
                     if not self._sleep_interruptible(1):
@@ -1009,7 +1114,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
                 context['retry_drag'] = False
                 if not context.get('action_done'):
                     context['elapsed'] = 0
-                self._set_state(mode='running', status=f'Running · {self.state.get("current_rep", 1)}/{self.state.get("total_reps", 1)}', retry_step=False)
+                self._set_state(mode='running', status=f'Round {self.state.get("current_rep", 1)}/{self.state.get("total_reps", 1)}', retry_step=False)
                 return True
             except PlaybackPaused:
                 continue
@@ -1153,6 +1258,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
         time_saved = getattr(self, 'time_saved', None)
         celebration_queue = getattr(self, 'celebration_queue', None)
         profile_name = getattr(self, 'active_profile_name', None) or 'Unsaved'
+        job_id = getattr(self, 'active_profile_id', None)
         session_work, session_human, session_reps, session_steps = 0.0, 0.0, 0, 0
         pending_work, pending_human, pending_steps = 0.0, 0.0, 0
 
@@ -1173,6 +1279,13 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
                     for milestone in unlocked:
                         celebration_queue.append(milestone)
 
+        def run_fact():
+            """What the run has brought so far, and how long it still takes once a full round has been timed."""
+            saved = session_human + pending_human
+            fact = f'{format_duration(saved)} saved so far.' if saved >= 1 else 'F8 or your mouse pauses me. Esc stops.'
+            left = session_work / session_reps * (total_reps - session_reps) - pending_work if session_reps else 0
+            return fact + (f' About {format_duration(left, True)} to go.' if left >= 1 else '')
+
         try:
             escape.start()
             pointer.start()
@@ -1192,8 +1305,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
             while rep <= total_reps and not self.stop_event.is_set():
                 step = take['clicks'][index]
                 self._set_state(current_rep=rep, total_reps=total_reps, current_step=index + 1,
-                    total_steps=len(take['clicks']), status=f'Running · {rep}/{total_reps}',
-                    sub=f'Step {index + 1}/{len(take["clicks"])} · F8 pauses · Escape stops')
+                    total_steps=len(take['clicks']), status=f'Round {rep}/{total_reps}', sub=run_fact())
                 started = None
                 gap_started = None
                 is_initial_countdown = (rep == 1 and index == 0)
@@ -1253,14 +1365,15 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
                 else:
                     context = {'gap_remaining': max(0, (take['clicks'][index]['t'] - previous_end) / 1000 - previous_duration)}
             if not self.stop_event.is_set():
-                saved_note = f' · saved ~{format_duration(session_human)}' if session_steps > 0 else ''
-                self._set_state(status=f'Done · {total_reps}/{total_reps}', sub='All recorded steps completed' + saved_note)
+                note = f' saved ~{format_duration(session_human)}.' if session_steps > 0 else ' done.'
+                self._set_state(status=f'Done · {total_reps}/{total_reps}', sub=family.count(total_reps, 'round') + note)
         except Exception as exc:
-            self._set_state(status='Stopped', sub=str(exc))
+            self._set_state(status='Stuck', sub=str(exc))
         finally:
             flush_progress(completed_rep=False)
             if time_saved is not None and session_steps > 0:
-                time_saved.append_session(profile_name, session_reps, session_steps, session_work, session_human)
+                time_saved.append_session(profile_name, session_reps, session_steps, session_work, session_human,
+                                          job_id=job_id)
             escape.stop()
             pointer.stop()
             with self.lock:
@@ -1268,7 +1381,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
                 self.dirty_overlay = True
                 self.state.update(mode='idle', retry_step=False)
                 if self.stop_event.is_set():
-                    self.state.update(status='Stopped', sub='Playback stopped; held inputs released')
+                    self.state.update(status='Stopped', sub='Stopped. Nothing is held down.')
 
     def on_load_file(self):
         if self.state["mode"] != "idle":
@@ -1288,7 +1401,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
                 self._save_ui_state()
                 if isinstance(data.get("points"), list):
                     self.model = fit_model_from_take(data["points"], data["clicks"], self.model)
-                self._set_state(status="Loaded", sub=f"{len(data['clicks'])} steps loaded from {os.path.basename(path)}")
+                self._set_state(status="Loaded", sub=f"{family.count(len(data['clicks']), 'step')} from {os.path.basename(path)}.")
                 return
             if isinstance(data.get("motionModel"), dict):
                 self.model.update(data["motionModel"])
@@ -1301,6 +1414,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
     def on_close(self):
         self.stop_event.set()
         self.pause_event.set()
+        self.stop_ears()
         if hasattr(self, 'celebration'):
             self.celebration.stop()
         if self.listener is not None:
@@ -1317,6 +1431,10 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
         self.root.destroy()
 
     def run(self):
+        if not self.met_loop:
+            self.root.after(400, self.on_welcome)
+        if self.dictation["on"]:
+            self.root.after(600, self.start_ears)
         self.root.mainloop()
 
 

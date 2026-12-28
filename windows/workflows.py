@@ -149,7 +149,7 @@ def step_summary(step, index):
         key = step['key']
         label = key.get('name') or key.get('char') or f'VK {key["vk"]}'
         return f'{index}. ' + '+'.join(step.get('modifiers', []) + [label])
-    return f'{index}. {kind}'
+    return f'{index}. ' + {'clipboardWait': 'Wait for the clipboard'}.get(kind, kind.capitalize())
 
 
 MAX_FLOW_BYTES = 20 * 1024 * 1024

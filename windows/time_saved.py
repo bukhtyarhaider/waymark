@@ -7,8 +7,10 @@ from pathlib import Path
 import threading
 
 try:
+    from family import CREW, progress
     from workflows import atomic_json
 except ImportError:
+    from windows.family import CREW, progress
     from windows.workflows import atomic_json
 
 MAX_RECORDED_GAP_SECONDS = 15.0
@@ -34,27 +36,27 @@ MILESTONES = (
         threshold_seconds=60.0,
         badge="1m",
         short_label="1 Minute",
-        title="First Minute Saved!",
-        subtitle="You reclaimed your first minute of manual desktop work.",
-        voice_line="Waymark milestone unlocked! You just saved your first minute of manual work. Great start!",
+        title="First minute saved",
+        subtitle="My first one on my own.",
+        voice_line="That's one minute saved. My first one on my own. Somebody tell Zoop.",
     ),
     Milestone(
         id="first_hour",
         threshold_seconds=3600.0,
         badge="1h",
         short_label="1 Hour",
-        title="First Hour Saved!",
-        subtitle="One full hour of repetitive clicking and typing reclaimed.",
-        voice_line="Congratulations! Waymark has officially saved you one full hour of repetitive work!",
+        title="First hour saved",
+        subtitle="An hour you never had to click.",
+        voice_line="One whole hour saved. I'd call home about it, but I'm on the clock.",
     ),
     Milestone(
         id="first_day",
         threshold_seconds=86400.0,
         badge="24h",
         short_label="24 Hours",
-        title="First Full Day Saved!",
-        subtitle="24 hours of manual work reclaimed — an entire day back!",
-        voice_line="Incredible achievement! You have saved twenty-four full hours with Waymark. An entire day reclaimed!",
+        title="A whole day saved",
+        subtitle="Go outside. I'll hold the cursor.",
+        voice_line="Twenty-four hours. I saved you a whole day. Go outside. I'll hold the cursor.",
     ),
 )
 
@@ -136,11 +138,9 @@ def estimate_step_human_seconds(steps, index: int, rep: int = 1) -> float:
 def estimate_run_human_seconds(steps, repeats: int = 1) -> float:
     if not steps or repeats <= 0:
         return 0.0
-    total = 0.0
-    for rep in range(1, repeats + 1):
-        for idx in range(len(steps)):
-            total += estimate_step_human_seconds(steps, idx, rep)
-    return total
+    # Every round takes the same base time. Only the reset and the fatigue grow, so count the steps once.
+    base = sum(estimate_step_human_seconds(steps, idx) for idx in range(len(steps)))
+    return sum((base + (REP_RESET_OVERHEAD_SECONDS if rep else 0.0)) * (1.0 + min(0.15, rep * 0.015)) for rep in range(repeats))
 
 
 def format_duration(seconds: float, compact: bool = False) -> str:
@@ -181,6 +181,19 @@ def _default_record():
         "unlockedMilestones": {},
         "daily": {},
         "sessions": [],
+        "jobs": {},  # by saved job id
+        "postcards": {},  # brother id: day it arrived
+        "postcardsRead": [],
+    }
+
+
+def _bucket(data=None):
+    data = data if isinstance(data, dict) else {}
+    return {
+        "savedSeconds": _finite_nonneg(data.get("savedSeconds", 0.0)),
+        "workSeconds": _finite_nonneg(data.get("workSeconds", 0.0)),
+        "runs": _nonneg_int(data.get("runs", 0)),
+        "steps": _nonneg_int(data.get("steps", 0)),
     }
 
 
@@ -204,12 +217,7 @@ def _sanitize_record(data):
         daily = {}
         for day_key, bucket in data["daily"].items():
             if isinstance(day_key, str) and isinstance(bucket, dict):
-                daily[day_key] = {
-                    "savedSeconds": _finite_nonneg(bucket.get("savedSeconds", 0.0)),
-                    "workSeconds": _finite_nonneg(bucket.get("workSeconds", 0.0)),
-                    "runs": _nonneg_int(bucket.get("runs", 0)),
-                    "steps": _nonneg_int(bucket.get("steps", 0)),
-                }
+                daily[day_key] = _bucket(bucket)
         record["daily"] = daily
     if isinstance(data.get("sessions"), list):
         sessions = []
@@ -226,6 +234,12 @@ def _sanitize_record(data):
                     }
                 )
         record["sessions"] = sessions
+    if isinstance(data.get("jobs"), dict):
+        record["jobs"] = {str(key): _bucket(job) for key, job in data["jobs"].items() if isinstance(job, dict)}
+    if isinstance(data.get("postcards"), dict):
+        record["postcards"] = {str(key): str(day) for key, day in data["postcards"].items()}
+    if isinstance(data.get("postcardsRead"), list):
+        record["postcardsRead"] = [key for key in data["postcardsRead"] if isinstance(key, str)]
     return record
 
 
@@ -265,9 +279,7 @@ class TimeSavedStore:
             self.record["totalRuns"] += safe_runs
             self.record["totalSteps"] += safe_steps
 
-            bucket = self.record["daily"].setdefault(
-                day_key, {"savedSeconds": 0.0, "workSeconds": 0.0, "runs": 0, "steps": 0}
-            )
+            bucket = self.record["daily"].setdefault(day_key, _bucket())
             bucket["workSeconds"] += safe_work
             bucket["savedSeconds"] += safe_human
             bucket["runs"] += safe_runs
@@ -282,10 +294,28 @@ class TimeSavedStore:
                 ):
                     self.record["unlockedMilestones"][milestone.id] = stamp
                     unlocked.append(milestone)
+            self.deliver_postcards(dt, saving=False)
             self.save()
             return unlocked
 
-    def append_session(self, profile_name: str, reps: int, steps: int, work_seconds: float, saved_seconds: float, now=None):
+    def deliver_postcards(self, now=None, saving=True):
+        """Put every card that has been earned in the mailbox, also those from before there was one."""
+        dt = now or datetime.now(timezone.utc)
+        with self._lock:
+            due = [b["id"] for b in CREW if b["id"] not in self.record["postcards"] and progress(b, self.record) >= 1]
+            for key in due:
+                self.record["postcards"][key] = dt.astimezone(timezone.utc).isoformat()
+            if due and saving:
+                self.save()
+
+    def mark_postcard_read(self, key):
+        with self._lock:
+            if key in self.record["postcards"] and key not in self.record["postcardsRead"]:
+                self.record["postcardsRead"].append(key)
+                self.save()
+
+    def append_session(self, profile_name: str, reps: int, steps: int, work_seconds: float, saved_seconds: float, now=None,
+                       job_id=None):
         safe_steps = _nonneg_int(steps)
         if safe_steps <= 0:
             return
@@ -301,6 +331,11 @@ class TimeSavedStore:
         with self._lock:
             self.record["sessions"].insert(0, entry)
             self.record["sessions"] = self.record["sessions"][:MAX_SESSIONS]
+            if job_id:
+                job = self.record["jobs"].setdefault(job_id, _bucket())
+                for key, value in (("savedSeconds", entry["savedSeconds"]), ("workSeconds", entry["workSeconds"]),
+                                   ("runs", entry["reps"]), ("steps", safe_steps)):
+                    job[key] += value
             self.save()
 
     def set_celebration_voice(self, enabled: bool):

@@ -2,6 +2,7 @@
 import ctypes
 import os
 import sys
+import time
 
 
 def clipboard_sequence():
@@ -114,3 +115,31 @@ def display_scale():
         except AttributeError:
             pass
     return 1.0
+
+
+def _send_keys(events):
+    """events: (virtual key, scan code or UTF-16 unit, flags)"""
+    global _input_library
+    if _input_library is None:
+        _input_library = ctypes.WinDLL('user32', use_last_error=True)
+    batch = (_Input * len(events))(*(_Input(1, _InputUnion(ki=_KeyboardInput(key, scan, flags, 0, WAYMARK_INPUT_TAG)))
+                                     for key, scan, flags in events))
+    send = _input_library.SendInput
+    send.argtypes = [ctypes.c_uint32, ctypes.POINTER(_Input), ctypes.c_int]
+    send.restype = ctypes.c_uint32
+    if send(len(events), batch, ctypes.sizeof(_Input)) != len(events):
+        raise RuntimeError('Windows did not accept the keys')
+
+
+def send_key(scan, pressed, extended=False):
+    """One physical key by its place on the keyboard."""
+    _send_keys([(0, scan, 0x0008 | (0 if pressed else 0x0002) | (0x0001 if extended else 0))])
+
+
+def type_text(text):
+    """Types any script without touching the clipboard."""
+    data = text.encode('utf-16-le')
+    units = [int.from_bytes(data[i:i + 2], 'little') for i in range(0, len(data), 2)]
+    for start in range(0, len(units), 16):
+        _send_keys([(0, unit, 0x0004 | up) for unit in units[start:start + 16] for up in (0, 0x0002)])
+        time.sleep(0.008)

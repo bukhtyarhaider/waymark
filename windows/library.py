@@ -1,14 +1,18 @@
-"""Profile library and explicit, transactional step/area editing."""
+"""The jobs Loop knows, and explicit, transactional step/area editing."""
 import copy
 import math
 import tkinter as tk
 from tkinter import messagebox, simpledialog
+import look
+from look import px
+from family import count
+from time_saved import format_duration
 from workflows import atomic_json, step_summary
 
 
 def draw_review(canvas, items, handles=False):
     for index, start, end, box, selected in items:
-        color = '#60a5fa' if selected else '#2dd4bf'
+        color = look.DEEP_TEAL if selected else look.SLATE
         if box:
             canvas.create_rectangle(*box, outline=color, width=3)
             l, t, r, b = box
@@ -22,7 +26,7 @@ def draw_review(canvas, items, handles=False):
             canvas.create_line(*start, *end, fill=color, width=3, arrow=tk.LAST)
         for (x, y), text in [(label, str(index))] + ([(end, 'Drop')] if end else []):
             radius = 17 if text == 'Drop' else 11
-            canvas.create_oval(x-radius, y-10, x+radius, y+10, fill='#111827', outline=color)
+            canvas.create_oval(x-radius, y-10, x+radius, y+10, fill=look.MAT, outline=color)
             canvas.create_text(x, y, text=text, fill='white', font=('TkDefaultFont', 8, 'bold'))
 
 
@@ -30,7 +34,7 @@ class LibraryMixin:
     def on_save_profile(self):
         if self.state['mode'] != 'idle' or not self.take:
             return
-        name = simpledialog.askstring('Save profile', 'Profile name:', initialvalue=self.active_profile_name or 'New workflow', parent=self.root)
+        name = simpledialog.askstring('Save this job', 'What do we call this job?', initialvalue=self.active_profile_name or 'New job', parent=self.root)
         if not name:
             return
         try:
@@ -39,22 +43,38 @@ class LibraryMixin:
             self.active_profile_name = name
             if hasattr(self, '_save_ui_state'):
                 self._save_ui_state()
-            self._set_state(status='Saved', sub=f'{name} · {len(self.take["clicks"])} steps')
+            self._set_state(status='Saved', sub=f'Got it. I know "{name}" now.')
         except (OSError, ValueError) as exc:
-            messagebox.showerror('Save profile', str(exc), parent=self.root)
+            messagebox.showerror('Save this job', str(exc), parent=self.root)
+
+    def _load_job(self, profile, parent=None):
+        if self.state['mode'] != 'idle':
+            return False
+        try:
+            atomic_json(self.take_path, profile['take'])
+        except OSError as exc:
+            messagebox.showerror('Load job', str(exc), parent=parent or self.root)
+            return False
+        self.take = copy.deepcopy(profile['take'])
+        self.model = {**self.model, **profile.get('model', {})}
+        self.active_profile_id, self.active_profile_name = profile['id'], profile['name']
+        self._save_ui_state()
+        self._set_state(status='Ready', sub=None)
+        self.on_clear_lines()
+        return True
 
     def on_library(self):
         if self.state['mode'] != 'idle':
             return
         win = tk.Toplevel(self.root)
-        win.title('Waymark · Profile library')
-        win.geometry('650x440')
+        win.title('Jobs Loop knows')
+        win.geometry(f'{px(650)}x{px(440)}')
         win.attributes('-topmost', True)
         win.transient(self.root)
         win.grab_set()
         listing = tk.Listbox(win, exportselection=False)
         listing.pack(fill='both', expand=True, padx=12, pady=12)
-        info = tk.Label(win, text='', anchor='w', wraplength=620)
+        info = tk.Label(win, text='', anchor='w', wraplength=px(620))
         info.pack(fill='x', padx=12)
         profiles = []
 
@@ -62,8 +82,11 @@ class LibraryMixin:
             profiles[:], errors = self.profiles.list()
             listing.delete(0, 'end')
             for profile in profiles:
-                listing.insert('end', f'{profile["name"]}   ·   {len(profile["take"]["clicks"])} steps')
-            info.config(text=f'{len(profiles)} profiles' + (f' · {len(errors)} unreadable files left untouched' if errors else ''))
+                done = self.time_saved.record['jobs'].get(profile['id'])
+                listing.insert('end', f'  {profile["name"]}   ·   {count(len(profile["take"]["clicks"]), "step")}' + (
+                    f'   ·   {count(done["runs"], "run")}, {format_duration(done["savedSeconds"], True)} saved' if done else ''))
+            info.config(text=(count(len(profiles), 'job') if profiles else 'No jobs yet. Record one and save it.') +
+                        (f' · {count(len(errors), "unreadable file")} left untouched' if errors else ''))
 
         def selected():
             selection = listing.curselection()
@@ -71,27 +94,14 @@ class LibraryMixin:
 
         def load():
             profile = selected()
-            if not profile:
-                return
-            try:
-                atomic_json(self.take_path, profile['take'])
-            except OSError as exc:
-                messagebox.showerror('Load profile', str(exc), parent=win)
-                return
-            self.take = copy.deepcopy(profile['take'])
-            self.model = {**self.model, **profile.get('model', {})}
-            self.active_profile_id, self.active_profile_name = profile['id'], profile['name']
-            if hasattr(self, '_save_ui_state'):
-                self._save_ui_state()
-            self._set_state(status='Loaded', sub=f'{profile["name"]} · {len(self.take["clicks"])} steps')
-            self.on_clear_lines()
-            win.destroy()
+            if profile and self._load_job(profile, win):
+                win.destroy()
 
         def rename():
             profile = selected()
             if not profile:
                 return
-            name = simpledialog.askstring('Rename profile', 'Name:', initialvalue=profile['name'], parent=win)
+            name = simpledialog.askstring('Rename job', 'Name:', initialvalue=profile['name'], parent=win)
             if name:
                 try:
                     self.profiles.save(name, profile['take'], profile['model'], profile['id'])
@@ -99,11 +109,11 @@ class LibraryMixin:
                         self.active_profile_name = name
                     refresh()
                 except (OSError, ValueError) as exc:
-                    messagebox.showerror('Rename profile', str(exc), parent=win)
+                    messagebox.showerror('Rename job', str(exc), parent=win)
 
         def delete():
             profile = selected()
-            if profile and messagebox.askyesno('Delete profile', f'Delete “{profile["name"]}”? The current take is kept.', parent=win):
+            if profile and messagebox.askyesno('Forget this job?', f'Loop forgets “{profile["name"]}”. If it is loaded now, it stays loaded.', parent=win):
                 try:
                     self.profiles.delete(profile['id'])
                     if self.active_profile_id == profile['id']:
@@ -113,7 +123,7 @@ class LibraryMixin:
                             self._save_ui_state()
                     refresh()
                 except OSError as exc:
-                    messagebox.showerror('Delete profile', str(exc), parent=win)
+                    messagebox.showerror('Delete job', str(exc), parent=win)
 
         def import_flow():
             self.on_import_flow(parent=win)
@@ -124,13 +134,16 @@ class LibraryMixin:
             if profile:
                 self.on_export_flow(profile=profile, parent=win)
             else:
-                info.config(text='Select a profile to export')
+                info.config(text='Select a job to export')
 
         buttons = tk.Frame(win)
         buttons.pack(fill='x', padx=12, pady=12)
         for title, command in [('Load', load), ('Import', import_flow), ('Export', export_flow), ('Rename', rename), ('Delete', delete), ('Close', win.destroy)]:
             tk.Button(buttons, text=title, command=command).pack(side='left', padx=4)
         listing.bind('<Double-Button-1>', lambda e: load())
+        win.bind('<Escape>', lambda e: win.destroy())
+        look.dress(win)
+        buttons.winfo_children()[0].config(bg=look.TEAL, fg=look.INK)
         refresh()
 
     def on_steps(self):
@@ -140,7 +153,7 @@ class LibraryMixin:
         undo = []
         win = tk.Toplevel(self.root)
         win.title('Waymark · Steps and areas')
-        win.geometry('680x460+24+48')
+        win.geometry(f'{px(740)}x{px(480)}+24+48')
         win.attributes('-topmost', True)
         win.transient(self.root)
         win.grab_set()
@@ -151,13 +164,13 @@ class LibraryMixin:
             tk.Radiobutton(modes, text=label, variable=view, value=value, command=lambda: preview()).pack(side='left')
         listing = tk.Listbox(win, exportselection=False)
         listing.pack(fill='both', expand=True, padx=12)
-        detail = tk.Label(win, text='', anchor='w', wraplength=660)
+        detail = tk.Label(win, text='', anchor='w', wraplength=px(700))
         detail.pack(fill='x', padx=12, pady=8)
 
         def refresh(index=0):
             listing.delete(0, 'end')
             for i, step in enumerate(draft['clicks'], 1):
-                listing.insert('end', step_summary(step, i) + f'   ·   {step["t"] / 1000:.2f}s')
+                listing.insert('end', '  ' + step_summary(step, i) + f'   ·   {step["t"] / 1000:.2f}s')
             listing.selection_set(index)
             describe()
 
@@ -234,7 +247,7 @@ class LibraryMixin:
             picker.geometry(f'{self.screen_w}x{self.screen_h}+0+0')
             picker.attributes('-topmost', True)
             picker.attributes('-alpha', 0.65)
-            canvas = tk.Canvas(picker, bg='#152436', highlightthickness=0)
+            canvas = tk.Canvas(picker, bg=look.MAT, highlightthickness=0)
             canvas.pack(fill='both', expand=True)
             hint = {'draw': 'Drag a box around the target',
                     'adjust': 'Drag the box to move it, or drag a corner to resize',
@@ -252,7 +265,7 @@ class LibraryMixin:
                 draw_review(canvas, [(index + 1, points[0], points[1] if is_drag else None, box, True)], handles=True)
                 canvas.create_text(20, 18, anchor='nw', fill='white',
                                    text=f'Step {index + 1} · {hint} · Esc cancels',
-                                   font=('TkDefaultFont', 12, 'bold'))
+                                   font=look.font(16, 'bold'))
 
             def finish(event=None):
                 picker.destroy()
@@ -351,7 +364,7 @@ class LibraryMixin:
                     self.profiles.save(self.active_profile_name, draft, self.model, self.active_profile_id)
                 atomic_json(self.take_path, draft)
                 self.take = draft
-                self._set_state(status='Saved', sub='Steps and areas saved' + (f' · {self.active_profile_name}' if self.active_profile_id else ' · use Save for a named profile'))
+                self._set_state(status='Saved', sub='I know where I may click now.' if self.active_profile_id else 'Areas noted. Save as keeps this job under Jobs.')
                 close()
             except (OSError, ValueError) as exc:
                 messagebox.showerror('Save areas', str(exc), parent=win)
@@ -378,4 +391,6 @@ class LibraryMixin:
         win.protocol('WM_DELETE_WINDOW', close)
         win.bind('<Escape>', lambda event: close())
         win.bind('<Destroy>', lambda event: clear_preview() if event.widget is win else None)
+        look.dress(win)
+        buttons.winfo_children()[-1].config(bg=look.TEAL, fg=look.INK)
         refresh()
