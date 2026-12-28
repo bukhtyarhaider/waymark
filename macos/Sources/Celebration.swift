@@ -130,15 +130,8 @@ final class CelebrationView: NSView {
   private var elapsed: Double = 0
   private let duration: Double = 5.4
 
-  private let confettiColors: [NSColor] = [
-    NSColor(srgbRed: 0.98, green: 0.75, blue: 0.14, alpha: 1.0), // Gold
-    NSColor(srgbRed: 0.23, green: 0.51, blue: 0.96, alpha: 1.0), // Cobalt
-    NSColor(srgbRed: 0.06, green: 0.73, blue: 0.51, alpha: 1.0), // Emerald
-    NSColor(srgbRed: 0.96, green: 0.25, blue: 0.37, alpha: 1.0), // Coral
-    NSColor(srgbRed: 0.66, green: 0.33, blue: 0.97, alpha: 1.0), // Violet
-    NSColor(srgbRed: 0.93, green: 0.28, blue: 0.60, alpha: 1.0), // Pink
-    NSColor(srgbRed: 0.02, green: 0.71, blue: 0.83, alpha: 1.0)  // Cyan
-  ]
+  // Loop's own teal, and a few pieces in the colours of his brothers.
+  private let confettiColors: [NSColor] = [Look.teal, Look.glow, Look.home] + FamilyStory.shared.crew.map { Look.hex($0.color) }
 
   func start(milestone: Milestone, totalSavedSeconds: Double) {
     self.milestone = milestone
@@ -236,70 +229,38 @@ final class CelebrationView: NSView {
     guard let milestone = milestone else { return }
     let enter = min(1.0, elapsed / 0.36)
     let easeOut = 1.0 - pow(1.0 - enter, 3.0)
-    let bannerW: CGFloat = min(468, bounds.width - 40)
-    let bannerH: CGFloat = 94
-    let targetY: CGFloat = 56
-    let y = targetY - CGFloat((1.0 - easeOut) * 34.0)
+    let bannerW: CGFloat = min(500, bounds.width - 40)
+    let bannerH: CGFloat = 112
+    let y = 74 - CGFloat((1.0 - easeOut) * 34.0)
     let rect = CGRect(x: (bounds.width - bannerW) / 2, y: y, width: bannerW, height: bannerH)
     let alpha = CGFloat(min(enter * 1.6, 1.0) * fadeOut)
 
     ctx.saveGState()
     ctx.setAlpha(alpha)
-    let cardPath = CGPath(roundedRect: rect, cornerWidth: 20, cornerHeight: 20, transform: nil)
+    let cardPath = CGPath(roundedRect: rect, cornerWidth: 28, cornerHeight: 28, transform: nil)
     ctx.setShadow(offset: CGSize(width: 0, height: 8), blur: 24, color: NSColor(white: 0, alpha: 0.45).cgColor)
-    ctx.setFillColor(NSColor(srgbRed: 0.06, green: 0.09, blue: 0.16, alpha: 0.96).cgColor)
+    ctx.setFillColor(Look.mat.cgColor)
     ctx.addPath(cardPath)
     ctx.fillPath()
     ctx.setShadow(offset: .zero, blur: 0, color: nil)
-
-    ctx.setStrokeColor(NSColor(srgbRed: 0.98, green: 0.75, blue: 0.14, alpha: 0.92).cgColor)
+    ctx.setStrokeColor(Look.teal.cgColor)
     ctx.setLineWidth(2.0)
     ctx.addPath(cardPath)
     ctx.strokePath()
 
-    // Golden milestone medal badge
-    let medalRect = CGRect(x: rect.minX + 18, y: rect.midY - 27, width: 54, height: 54)
-    ctx.setFillColor(NSColor(srgbRed: 0.98, green: 0.75, blue: 0.14, alpha: 0.18).cgColor)
-    ctx.fillEllipse(in: medalRect)
-    ctx.setStrokeColor(NSColor(srgbRed: 0.98, green: 0.75, blue: 0.14, alpha: 0.95).cgColor)
-    ctx.setLineWidth(2.0)
-    ctx.strokeEllipse(in: medalRect)
-
-    let centerPara = NSMutableParagraphStyle()
-    centerPara.alignment = .center
-    (milestone.badge as NSString).draw(
-      in: CGRect(x: medalRect.minX, y: medalRect.midY - 11, width: medalRect.width, height: 22),
-      withAttributes: [
-        .font: NSFont.systemFont(ofSize: 16, weight: .heavy),
-        .foregroundColor: NSColor(srgbRed: 0.99, green: 0.84, blue: 0.30, alpha: 1.0),
-        .paragraphStyle: centerPara
-      ]
-    )
-
-    let textX = medalRect.maxX + 16
-    let textW = rect.maxX - textX - 18
-    ("WAYMARK MILESTONE UNLOCKED" as NSString).draw(
-      in: CGRect(x: textX, y: rect.minY + 14, width: textW, height: 14),
-      withAttributes: [
-        .font: NSFont.systemFont(ofSize: 10, weight: .bold),
-        .foregroundColor: NSColor(srgbRed: 0.99, green: 0.82, blue: 0.30, alpha: 1.0)
-      ]
-    )
-    (milestone.title as NSString).draw(
-      in: CGRect(x: textX, y: rect.minY + 30, width: textW, height: 24),
-      withAttributes: [
-        .font: NSFont.systemFont(ofSize: 18, weight: .bold),
-        .foregroundColor: NSColor.white
-      ]
-    )
-    let detail = "\(milestone.subtitle)  ·  Saved: \(totalSavedText)"
-    (detail as NSString).draw(
-      in: CGRect(x: textX, y: rect.minY + 57, width: textW, height: 22),
-      withAttributes: [
-        .font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
-        .foregroundColor: NSColor(white: 0.82, alpha: 1.0)
-      ]
-    )
+    // Loop bounces in over the left edge with both arms up.
+    let hop = CGFloat(abs(sin(elapsed * 5.2)) * 7)
+    Look.image("loop/cheer").draw(in: CGRect(x: rect.minX + 2, y: rect.minY - 38 - hop, width: 172, height: 172), from: .zero,
+                                  operation: .sourceOver, fraction: alpha, respectFlipped: true, hints: nil)
+    let textX = rect.minX + 176
+    let textW = rect.maxX - textX - 20
+    func write(_ text: String, _ font: NSFont, _ color: NSColor, _ top: CGFloat, _ height: CGFloat) {
+      (text as NSString).draw(in: CGRect(x: textX, y: rect.minY + top, width: textW, height: height),
+                              withAttributes: [.font: font, .foregroundColor: color])
+    }
+    write(milestone.title, Look.font(19, .semibold), Look.text, 17, 26)
+    write(milestone.subtitle, Look.font(12.5), Look.hex("#c3d0d0"), 43, 20)
+    write(totalSavedText, Look.dots(25), Look.teal, 65, 32)
     ctx.restoreGState()
   }
 }

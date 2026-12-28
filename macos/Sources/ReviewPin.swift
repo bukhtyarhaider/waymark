@@ -30,7 +30,7 @@ final class ReviewPin: NSPanel {
   }
 
   func style(selected: Bool, assigned: Bool) {
-    let color = selected ? NSColor.systemBlue : (assigned ? .systemTeal : NSColor(white: 0.16, alpha: 1))
+    let color = selected ? Look.deepTeal : (assigned ? Look.hex("#5b7f81") : NSColor(white: 0.16, alpha: 1))
     contentView?.layer?.backgroundColor = color.cgColor
     contentView?.layer?.borderWidth = selected ? 3 : 1
   }

@@ -15,7 +15,8 @@ extension AppController {
     reloadSavedProfiles()
     let library = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 740, height: 500),
       styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-    library.title = "Workflow Library  ·  Waymark v\(WAYMARK_VERSION)"
+    library.title = "Jobs Loop knows"
+    library.appearance = NSAppearance(named: .darkAqua)
     library.level = panel.level
     library.hidesOnDeactivate = false
     library.isReleasedWhenClosed = false
@@ -24,6 +25,7 @@ extension AppController {
     let filter = LibraryFilter()
     filter.profiles = savedProfiles.map { $0.profile }
     filter.activeID = activeProfileId
+    filter.stats = timeSavedStore.record.jobs
     let view = WorkflowLibrary(filter: filter,
       open: { [weak self, weak library] profile, action in
         guard let self = self else { return }
@@ -57,7 +59,7 @@ extension AppController {
   func promptRenameProfile(_ profile: SavedProfile, in window: NSWindow, refresh: @escaping () -> Void) {
     guard let found = savedProfiles.first(where: { $0.profile.id == profile.id }) else { return }
     let alert = NSAlert()
-    alert.messageText = "Rename profile"
+    alert.messageText = "Rename job"
     alert.informativeText = "Enter a new name for “\(profile.name)”."
     alert.addButton(withTitle: "Rename")
     alert.addButton(withTitle: "Cancel")
@@ -76,36 +78,46 @@ extension AppController {
         self.reloadSavedProfiles()
         if self.activeProfileId == profile.id {
           self.activeProfileName = updated.name
-          self.updateUI(customSub: "Renamed profile to '\(updated.name)'")
+          self.updateUI(customSub: "It's called '\(updated.name)' now.")
         }
         refresh()
       } catch {
         let err = NSAlert()
-        err.messageText = "Could not rename this profile."
+        err.messageText = "Could not rename this job."
         err.informativeText = error.localizedDescription
         err.beginSheetModal(for: window)
       }
     }
   }
 
-  @objc func onOpenTimeSaved() {
+  @objc func onOpenTimeSaved() { openTimeSheet(wall: false) }
+  @objc func onOpenFamilyWall() { openTimeSheet(wall: true) }
+
+  func openTimeSheet(wall: Bool) {
     guard mode == .idle, areaDraft == nil else { return }
+    reloadSavedProfiles()
+    let names = Dictionary(savedProfiles.map { ($0.profile.id, $0.profile.name) }, uniquingKeysWith: { first, _ in first })
     if let existing = timeSavedWindow {
+      timeSavedViewModel?.jobNames = names
+      timeSavedViewModel?.showsWall = wall
       timeSavedViewModel?.refresh(from: timeSavedStore, currentTake: take, repeatCount: repeatCount)
       NSApp.activate(ignoringOtherApps: true)
       existing.makeKeyAndOrderFront(nil)
       return
     }
     let vm = TimeSavedViewModel()
+    vm.jobNames = names
+    vm.showsWall = wall
     vm.refresh(from: timeSavedStore, currentTake: take, repeatCount: repeatCount)
     timeSavedViewModel = vm
     let win = FloatingPanel(
-      contentRect: NSRect(x: 0, y: 0, width: 640, height: 590),
+      contentRect: NSRect(x: 0, y: 0, width: 700, height: 676),
       styleMask: [.titled, .closable],
       backing: .buffered,
       defer: false
     )
-    win.title = "Time Saved & Milestones  ·  Waymark v\(WAYMARK_VERSION)"
+    win.title = "Loop's desk"
+    win.appearance = NSAppearance(named: .darkAqua)
     win.level = panel.level
     win.hidesOnDeactivate = false
     win.isReleasedWhenClosed = false
@@ -125,18 +137,24 @@ extension AppController {
       onReset: { [weak self, weak win] in
         guard let self = self, let win = win else { return }
         let confirm = NSAlert()
-        confirm.messageText = "Reset time-saved history?"
-        confirm.informativeText = "This clears saved time totals, daily history, recent runs, and unlocked milestones on this Mac."
+        confirm.messageText = "Start the time sheet over?"
+        confirm.informativeText = "This clears the saved time, shifts, milestones and postcards on this Mac. Your jobs stay."
         confirm.addButton(withTitle: "Cancel")
         confirm.addButton(withTitle: "Reset").hasDestructiveAction = true
         confirm.beginSheetModal(for: win) { response in
           guard response == .alertSecondButtonReturn else { return }
           self.timeSavedStore.reset()
           vm.refresh(from: self.timeSavedStore, currentTake: self.take, repeatCount: self.repeatCount)
-          self.updateUI(customSub: "Time-saved stats reset")
+          self.updateUI(customSub: "A clean time sheet.")
         }
       },
-      onDismiss: { [weak win] in win?.close() }
+      onDismiss: { [weak win] in win?.close() },
+      onRead: { [weak self] id in
+        guard let self = self else { return }
+        self.timeSavedStore.markPostcardRead(id)
+        vm.refresh(from: self.timeSavedStore, currentTake: self.take, repeatCount: self.repeatCount)
+        self.updateUI()
+      }
     )
     win.contentView = NSHostingView(rootView: view)
     timeSavedWindow = win
@@ -153,6 +171,9 @@ extension AppController {
     } else if window === timeSavedWindow {
       timeSavedWindow = nil
       timeSavedViewModel = nil
+    } else if window === welcomeWindow {
+      welcomeWindow = nil
+      UserDefaults.standard.set(true, forKey: "waymark.metLoop")
     }
   }
 }

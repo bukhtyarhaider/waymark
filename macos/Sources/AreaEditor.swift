@@ -18,7 +18,8 @@ extension AppController {
     let screen = panel.screen?.visibleFrame ?? NSScreen.screens[0].visibleFrame
     let frame = CGRect(x: screen.maxX - 428, y: screen.minY + 28, width: 404, height: 264)
     let review = FloatingPanel(contentRect: frame, styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
-    review.title = "Review Click Areas"
+    review.title = "Where may I click?"
+    review.appearance = NSAppearance(named: .darkAqua)
     review.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     review.hidesOnDeactivate = false
     review.isReleasedWhenClosed = false
@@ -111,7 +112,7 @@ extension AppController {
     areaStepPicker.selectItem(at: 0)
     if let index = initialIndex { areaStepPicker.selectItem(withTag: index) }
     areaReview = review
-    areaMarkButton.bezelColor = .systemBlue
+    areaMarkButton.bezelColor = Look.deepTeal
     areaHelp.setContentHuggingPriority(.defaultLow, for: .vertical)
     areaHelp.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
     panel.orderOut(nil)
@@ -155,8 +156,8 @@ extension AppController {
     areaStatus.stringValue = "Step \(item.tag + 1) · " + (message ?? hint)
     areaHelp.stringValue = selecting ? "Draw anywhere on the main display. The whole box becomes clickable. Press Esc to cancel drawing." :
       hidden ? "Markers are hidden. Use other apps freely. Mark area shows the selected step again." :
-      all ? "Click through boxes to use other apps. Drag a number or the blue border to move. Drag a blue corner to resize." :
-      "Drag the blue border to move the area or a corner to resize it. To create a box, choose Mark area and draw around the target."
+      all ? "Click through boxes to use other apps. Drag a number or the teal border to move. Drag a teal corner to resize." :
+      "Drag the teal border to move the area or a corner to resize it. To create a box, choose Mark area and draw around the target."
 
     overlayView.reviewIndex = item.tag
     overlayView.reviewBoxes = []

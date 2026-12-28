@@ -3,12 +3,25 @@ import Cocoa
 final class FloatingPanel: NSPanel {
   override var canBecomeKey: Bool { return true }
   override var canBecomeMain: Bool { return false }
+
+  // Loop's window goes wherever the card goes, also when it is hidden and shown again.
+  var companion: NSWindow?
+  override func orderOut(_ sender: Any?) {
+    if let loop = companion { removeChildWindow(loop); loop.orderOut(sender) }
+    super.orderOut(sender)
+  }
+  override func orderFrontRegardless() {
+    super.orderFrontRegardless()
+    if let loop = companion, loop.parent == nil { addChildWindow(loop, ordered: .above) }
+  }
 }
 
 final class CardButton: NSButton {
-  private var bgNormal: NSColor = NSColor(srgbRed: 0.12, green: 0.16, blue: 0.22, alpha: 1.0)
-  private var fgColor: NSColor = .white
-  private var fontObj: NSFont = NSFont.systemFont(ofSize: 11.5, weight: .medium)
+  private var bgNormal: NSColor = Look.up
+  private var fgColor: NSColor = Look.text
+  private var hovering = false
+  var dims = true // the saved time stays readable while Loop works
+  private var fontObj: NSFont = Look.font(11.5, .medium)
 
   // Keep the play button independent. Only a short click on the status expands the card.
   var draggable = false
@@ -34,19 +47,19 @@ final class CardButton: NSButton {
 
   override var isHighlighted: Bool {
     didSet {
-      layer?.opacity = isHighlighted ? 0.72 : (isEnabled ? 1.0 : 0.42)
+      layer?.opacity = isHighlighted ? 0.72 : (isEnabled || !dims ? 1.0 : 0.42)
     }
   }
 
   override var isEnabled: Bool {
     didSet {
-      layer?.opacity = isEnabled ? 1.0 : 0.42
+      layer?.opacity = isEnabled || !dims ? 1.0 : 0.42
     }
   }
 
   init(title: String, target: AnyObject?, action: Selector?, fontSize: CGFloat = 11.5, weight: NSFont.Weight = .medium) {
     super.init(frame: .zero)
-    self.fontObj = NSFont.systemFont(ofSize: fontSize, weight: weight)
+    self.fontObj = Look.font(fontSize, weight)
     self.isBordered = false
     self.bezelStyle = .regularSquare
     self.wantsLayer = true
@@ -55,6 +68,27 @@ final class CardButton: NSButton {
     self.action = action
     self.translatesAutoresizingMaskIntoConstraints = false
     self.setStyle(title: title, bg: bgNormal, fg: fgColor)
+    addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+  }
+
+  override func mouseEntered(with event: NSEvent) { hovering = true; paint() }
+  override func mouseExited(with event: NSEvent) { hovering = false; paint() }
+  private func paint() {
+    let lit = hovering && isEnabled
+    let color = bgNormal.alphaComponent == 0 ? (lit ? Look.up : .clear) : lit ? bgNormal.blended(withFraction: 0.13, of: .white) ?? bgNormal : bgNormal
+    layer?.backgroundColor = color.cgColor
+  }
+
+  /// A title made of differently styled parts.
+  func setTitle(_ parts: [(String, NSFont, NSColor)]) {
+    let text = NSMutableAttributedString()
+    for (part, font, color) in parts { text.append(NSAttributedString(string: part, attributes: [.font: font, .foregroundColor: color])) }
+    let style = NSMutableParagraphStyle()
+    style.alignment = .center
+    style.lineBreakMode = .byTruncatingTail
+    text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: text.length))
+    title = text.string
+    attributedTitle = text
   }
 
   required init?(coder: NSCoder) { return nil }
@@ -62,7 +96,7 @@ final class CardButton: NSButton {
   func setStyle(title: String? = nil, bg: NSColor? = nil, fg: NSColor? = nil) {
     if let b = bg {
       bgNormal = b
-      layer?.backgroundColor = b.cgColor
+      paint()
     }
     if let f = fg { fgColor = f }
     let text = title ?? self.title
