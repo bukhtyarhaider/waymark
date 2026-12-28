@@ -42,6 +42,7 @@ extension AppController {
     replaySteps = t.clicks
     currentRep = 1
     mode = .replaying
+    beginReplayTimeSession()
     replayStartedAt = CACurrentMediaTime()
     lastTick = replayStartedAt
     if let cur = CGEvent(source: nil)?.location {
@@ -66,6 +67,7 @@ extension AppController {
   }
 
   func stopPlayback(message: String?) {
+    let wasReplay = mode == .replaying || mode == .paused
     runTimer?.invalidate()
     runTimer = nil
     clipboardBaseline = nil
@@ -74,10 +76,83 @@ extension AppController {
       overlayView.targetArea = nil
       overlayView.needsDisplay = true
     }
+    if wasReplay {
+      finishReplayTimeSession()
+    }
     if mode == .replaying || mode == .paused || mode == .testing {
       mode = .idle
       updateUI(customSub: message)
     }
+  }
+
+  private func beginReplayTimeSession() {
+    sessionWorkSeconds = 0
+    sessionHumanSeconds = 0
+    sessionReps = 0
+    sessionSteps = 0
+    pendingRepWorkSeconds = 0
+    pendingRepHumanSeconds = 0
+    pendingRepSteps = 0
+    replayProfileName = activeProfileName
+  }
+
+  private func recordCompletedStep(at index: Int) {
+    pendingRepHumanSeconds += TimeSavedEstimator.estimateStepHumanSeconds(
+      steps: replaySteps, index: index, rep: currentRep
+    )
+    pendingRepSteps += 1
+  }
+
+  private func flushTimeProgress(completedRep: Bool) {
+    guard pendingRepSteps > 0 || pendingRepWorkSeconds > 0 else { return }
+    let reps = completedRep ? 1 : 0
+    let unlocked = timeSavedStore.recordProgress(
+      workSeconds: pendingRepWorkSeconds,
+      humanSeconds: pendingRepHumanSeconds,
+      runs: reps,
+      steps: pendingRepSteps
+    )
+    sessionWorkSeconds += pendingRepWorkSeconds
+    sessionHumanSeconds += pendingRepHumanSeconds
+    sessionReps += reps
+    sessionSteps += pendingRepSteps
+    pendingRepWorkSeconds = 0
+    pendingRepHumanSeconds = 0
+    pendingRepSteps = 0
+    updateTimeSavedBadge()
+    timeSavedViewModel?.refresh(from: timeSavedStore, currentTake: take, repeatCount: repeatCount)
+    for milestone in unlocked {
+      triggerMilestoneCelebration(milestone)
+    }
+  }
+
+  private func finishReplayTimeSession() {
+    flushTimeProgress(completedRep: false)
+    if sessionSteps > 0 {
+      timeSavedStore.appendSession(
+        profileName: replayProfileName,
+        reps: sessionReps,
+        steps: sessionSteps,
+        workSeconds: sessionWorkSeconds,
+        savedSeconds: sessionHumanSeconds
+      )
+      timeSavedViewModel?.refresh(from: timeSavedStore, currentTake: take, repeatCount: repeatCount)
+    }
+    sessionWorkSeconds = 0
+    sessionHumanSeconds = 0
+    sessionReps = 0
+    sessionSteps = 0
+  }
+
+  func triggerMilestoneCelebration(_ milestone: Milestone, forceOverlay: Bool = false, silent: Bool = false) {
+    let rec = timeSavedStore.record
+    celebration.celebrate(
+      milestone: milestone,
+      totalSavedSeconds: rec.totalSavedSeconds,
+      voiceEnabled: rec.celebrationVoice,
+      overlayEnabled: forceOverlay ? true : rec.celebrationOverlay,
+      silent: silent
+    )
   }
 
   private func beginRepetition(withCountdown: Bool) {
@@ -109,6 +184,7 @@ extension AppController {
 
   private func startCurrentStep() {
     guard stepIdx < replaySteps.count, let t = take else {
+      flushTimeProgress(completedRep: true)
       if currentRep < repeatCount {
         currentRep += 1
         let gap = styles[styleIdx] == "rigid" ? 0.4 : clamp(randNormal(0.55, 0.12), 0.3, 0.95)
@@ -116,7 +192,8 @@ extension AppController {
         updateUI()
       } else {
         let total = repeatCount
-        stopPlayback(message: "Done — \(total) \(total == 1 ? "run" : "runs") on distinct paths")
+        let savedStr = TimeSavedFormatter.format(sessionHumanSeconds)
+        stopPlayback(message: "Done — \(total) \(total == 1 ? "run" : "runs") · saved ~\(savedStr)")
       }
       return
     }
@@ -334,6 +411,11 @@ extension AppController {
     if !overlayView.ripples.isEmpty {
       overlayView.ripples.removeAll { now - $0.born > 0.52 }
     }
+    if case .countdown = phase {
+      // Do not count pre-run countdown as active automation work.
+    } else {
+      pendingRepWorkSeconds += dt
+    }
 
     switch phase {
     case .countdown(_, let until):
@@ -431,6 +513,7 @@ extension AppController {
       if NSPasteboard.general.changeCount != baseline,
          let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
         didCopyInCurrentRep = true
+        recordCompletedStep(at: stepIdx)
         stepIdx += 1
         startCurrentStep()
       } else if now >= until {
@@ -440,6 +523,7 @@ extension AppController {
       overlayView.cursorPressing = false
       overlayView.needsDisplay = true
       if now >= until {
+        recordCompletedStep(at: stepIdx)
         stepIdx += 1
         startCurrentStep()
       }

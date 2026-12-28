@@ -65,7 +65,7 @@ extension AppController: NSTextFieldDelegate {
       statusText = "Running · \(currentRep)/\(repeatCount)"
       statusColor = NSColor(srgbRed: 0.43, green: 0.91, blue: 0.72, alpha: 1.0)
       dotColor = NSColor(srgbRed: 0.06, green: 0.73, blue: 0.51, alpha: 1.0)
-      defaultSub = "\(styleLabels[styleIdx]) · " + playbackSpeed.multiplier + " · move mouse to stop"
+      defaultSub = "\(styleLabels[styleIdx]) · \(playbackSpeed.multiplier) · Esc/mouse stops · F8 pauses"
       runBtn.setStyle(title: "Pause", bg: colAmber, fg: .white)
       runBtn.isEnabled = true
       stopBtn.isEnabled = true
@@ -142,6 +142,7 @@ extension AppController: NSTextFieldDelegate {
     profileBtn.toolTip = activeProfileName + " · Profile menu"
     profileBtn.isEnabled = (mode == .idle)
     saveProfileBtn.isEnabled = mode == .idle && take?.hasRecordedInput == true
+    updateTimeSavedBadge()
 
     if mode == .recording {
       if recClicks.isEmpty {
@@ -202,7 +203,32 @@ extension AppController: NSTextFieldDelegate {
     panel.setFrame(NSRect(origin: clampedOrigin(desired, size: size, in: screen), size: size), display: true)
   }
 
+  func updateTimeSavedBadge() {
+    guard timeSavedBtn != nil else { return }
+    let rec = timeSavedStore.record
+    let saved = TimeSavedFormatter.format(rec.totalSavedSeconds, compact: true)
+    let badgeText: String
+    if let next = timeSavedStore.nextMilestone {
+      let pct = Int((next.progress * 100).rounded())
+      badgeText = "★ Saved \(saved)  ·  Next \(next.milestone.badge) (\(pct)%)"
+    } else {
+      badgeText = "★ Saved \(saved)  ·  All milestones unlocked"
+    }
+    timeSavedBtn.setStyle(title: badgeText)
+    let todaySaved = TimeSavedFormatter.format(timeSavedStore.summary(days: 1).savedSeconds, compact: true)
+    var tip = "Click for Time Saved & Milestones · Today: \(todaySaved) · Worked: \(TimeSavedFormatter.format(rec.totalWorkSeconds, compact: true))"
+    if let t = take, t.hasRecordedInput {
+      let est = TimeSavedEstimator.estimateRunHumanSeconds(steps: t.clicks, repeats: repeatCount)
+      tip += " · Current \(repeatCount)× saves ~\(TimeSavedFormatter.format(est))"
+    }
+    timeSavedBtn.toolTip = tip
+    if timeSavedWindow != nil {
+      timeSavedViewModel?.refresh(from: timeSavedStore, currentTake: take, repeatCount: repeatCount)
+    }
+  }
+
   @objc func onQuit() {
+    celebration.stopAll()
     stopPlayback(message: nil)
     if let tap = eventTap { CGEvent.tapEnable(tap: tap, enable: false) }
     NSApp.terminate(nil)
@@ -247,6 +273,7 @@ extension AppController: NSTextFieldDelegate {
   @objc func onCycleStyle() {
     guard mode == .idle else { return }
     styleIdx = (styleIdx + 1) % styles.count
+    UserDefaults.standard.set(styles[styleIdx], forKey: "waymark.style")
     updateUI()
   }
 

@@ -35,7 +35,12 @@ extension AppController {
 
     if globalKeyMonitor == nil {
       globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] ev in
-        guard let self = self, self.mode == .recording else { return }
+        guard let self = self else { return }
+        if self.mode == .replaying || self.mode == .paused || self.mode == .testing {
+          self.handlePlaybackHotkey(keyCode: Int64(ev.keyCode))
+          return
+        }
+        guard self.mode == .recording else { return }
         let mods = ev.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let hasCmd = mods.contains(.command) && !mods.contains(.control) && !mods.contains(.option)
         if hasCmd && (ev.keyCode == 8 || ev.keyCode == 7 || ev.keyCode == 9) {
@@ -80,10 +85,14 @@ extension AppController {
     let isSynthetic = event.getIntegerValueField(.eventSourceUserData) == WAYMARK_EVENT_TAG
     let now = CACurrentMediaTime()
 
-    if mode == .replaying || mode == .testing {
+    if mode == .replaying || mode == .paused || mode == .testing {
       // Ignore our own posted events and brief startup grace period
       if isSynthetic { return }
-      if type == .keyDown { return }
+      if type == .keyDown {
+        handlePlaybackHotkey(keyCode: event.getIntegerValueField(.keyboardEventKeycode))
+        return
+      }
+      if mode == .paused { return }
       if now - replayStartedAt < 0.2 { return }
       if now - lastPostedTime < 0.035 && distCG(loc, lastPostedPt) < 22.0 { return }
       // Any physical hand movement (> 26pt) or click outside our panel immediately stops replay
@@ -108,6 +117,18 @@ extension AppController {
     }
 
     captureRecordingMouse(type: type, event: event)
+  }
+
+  func handlePlaybackHotkey(keyCode: Int64) {
+    let now = CACurrentMediaTime()
+    guard now - lastHotkeyTime > 0.20 else { return }
+    if keyCode == 53 { // Escape
+      lastHotkeyTime = now
+      stopPlayback(message: "Stopped with Escape")
+    } else if keyCode == 100 && (mode == .replaying || mode == .paused) { // F8
+      lastHotkeyTime = now
+      onRunOrPause()
+    }
   }
 
   private func captureRecordingMouse(type: CGEventType, event: CGEvent) {
