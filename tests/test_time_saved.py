@@ -11,6 +11,7 @@ import types
 import unittest
 from unittest.mock import Mock, patch
 
+from windows import family
 from windows.time_saved import (
     MILESTONES,
     TimeSavedStore,
@@ -119,6 +120,47 @@ class TimeSavedLogicTests(unittest.TestCase):
             self.assertEqual(reloaded.record["unlockedMilestones"], {})
             self.assertFalse(reloaded.record["celebrationVoice"])
 
+    def test_jobs_postcards_and_letter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "time-saved.json"
+            store = TimeSavedStore(path)
+            now = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+            self.assertIn("Nothing to report yet", family.letter(store.record, store.summary(7), {}))
+            store.record_progress(30, 90, 1, 100, now=now)
+            self.assertEqual([b["id"] for b in family.unread(store.record)], ["zoop", "sift"])
+            store.mark_postcard_read("zoop")
+            store.mark_postcard_read("patch")  # not earned, so there is nothing to read
+            store.append_session("Invoices", 1, 100, 30, 90, now=now, job_id="a")
+            store.append_session("Invoices", 2, 200, 60, 180, now=now, job_id="a")
+            store.append_session("Unsaved", 1, 5, 2, 4, now=now)
+
+            again = TimeSavedStore(path)
+            self.assertEqual([b["id"] for b in family.unread(again.record)], ["sift"])
+            self.assertEqual(again.record["jobs"], {"a": dict(savedSeconds=270.0, workSeconds=90.0, runs=3, steps=300)})
+            self.assertEqual(family.top_jobs(again.record, {}), [])  # deleted jobs are not listed
+            letter = family.letter(again.record, again.summary(7, today=date(2026, 12, 28)), {"a": "Invoices"})
+            self.assertEqual(letter, "Dear all,\n\nThis week I did 1 run and 100 steps. That is 1m 30s of clicking nobody had to do.\n"
+                             'The job I know best is "Invoices": 3 runs, 4m 30s saved.\nSince I moved out: 1m 30s saved in 1 run.\n\n'
+                             "2 postcards on the wall. There is room for more.\n\nLoop")
+
+            # A record from before there were postcards gets the ones it earned.
+            path.write_text('{"totalRuns": 10, "totalSteps": 99, "jobs": 3, "postcardsRead": [1]}', encoding="utf-8")
+            old = TimeSavedStore(path)
+            old.deliver_postcards(now)
+            self.assertEqual(sorted(old.record["postcards"]), ["docred", "zoop"])
+            old.reset()
+            self.assertEqual((old.record["postcards"], old.record["jobs"]), ({}, {}))
+
+    def test_family_story_is_complete(self):
+        moods = "ready empty access recording running paused testing done stuck stopped mail ears listening writing unheard poke homesick".split()
+        for mood in moods:
+            self.assertTrue(family.line(mood), mood)
+        self.assertNotEqual(family.line("empty", family.LOOP["lines"]["empty"][0]), family.LOOP["lines"]["empty"][0])
+        self.assertEqual(len({b["id"] for b in family.CREW}), 15)
+        for brother in family.CREW:
+            self.assertTrue((family.ASSETS / "crew" / (brother["id"] + ".png")).is_file())
+            self.assertTrue(brother["postcard"] and brother["at"] > 0 and brother["metric"] in ("runs", "steps", "saved"))
+
     def test_fanfare_wav_generation(self):
         wav = make_fanfare_wav()
         self.assertGreater(len(wav), 44000)
@@ -185,6 +227,7 @@ class ReplayTimeSavedIntegrationTests(unittest.TestCase):
         app.time_saved = self.module.TimeSavedStore(store_path)
         app.celebration_queue = deque()
         app.active_profile_name = "Daily Invoice"
+        app.active_profile_id = "job-1"
         return app
 
     def test_replay_records_time_and_enqueues_milestone(self):
@@ -211,6 +254,8 @@ class ReplayTimeSavedIntegrationTests(unittest.TestCase):
             self.assertEqual(len(app.time_saved.record["sessions"]), 1)
             self.assertEqual(app.time_saved.record["sessions"][0]["profileName"], "Daily Invoice")
             self.assertEqual(app.time_saved.record["sessions"][0]["steps"], 2)
+            self.assertEqual(app.time_saved.record["jobs"]["job-1"]["runs"], 1)
+            self.assertIn("zoop", app.time_saved.record["postcards"])
 
     def test_partial_stop_records_only_completed_steps(self):
         with tempfile.TemporaryDirectory() as tmp:

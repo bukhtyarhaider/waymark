@@ -28,8 +28,10 @@ class DesktopChecks(TestCase):
                 self.assertIn("Waymark/Build-Windows.bat", kit.namelist())
                 self.assertIn("Waymark/windows/installer.iss", kit.namelist())
                 self.assertIn("Waymark/windows/scan.ps1", kit.namelist())
-                self.assertEqual([path for path in kit.namelist() if path.endswith(".json")], ["Waymark/APP_INFO.json"])
-                for name in ["waymark", "motion", "workflows", "native", "library", "smoke", "transfer", "playback", "time_saved", "celebration"]:
+                self.assertEqual([path for path in kit.namelist() if path.endswith(".json")], ["Waymark/APP_INFO.json", "Waymark/assets/family.json"])
+                for name in ["loop/calm.png", "loop/listen.png", "loop/app.ico", "loop/setup.bmp", "crew/zoop.png", "fonts/Doto-ExtraBold.ttf", "fonts/Doto-OFL.txt"]:
+                    self.assertIn("Waymark/assets/" + name, kit.namelist())
+                for name in ["waymark", "motion", "workflows", "native", "library", "smoke", "transfer", "playback", "time_saved", "celebration", "family", "look", "desk", "ears", "dictation", "roman"]:
                     path = f"Waymark/windows/{name}.py"
                     compile(kit.read(path), path, "exec")
 

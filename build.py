@@ -17,6 +17,9 @@ ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "build"
 VERSION_FILE = ROOT / "VERSION"
 SOURCES = ROOT / "macos" / "Sources"
+EARS = ROOT / "macos" / "Ears" / "main.swift"
+MAC_OLDEST, EARS_OLDEST = "14.0", "26.0"  # the app itself, and the speech model behind dictation
+ASSETS = ROOT / "assets"  # Loop, his brothers, the fonts and the story, shared by both apps
 
 
 def version(bump=None):
@@ -33,7 +36,17 @@ def version(bump=None):
 
 
 def run(*args):
-    subprocess.run([str(arg) for arg in args], cwd=ROOT, check=True)
+    subprocess.run([str(arg) for arg in args], cwd=ROOT, check=True,
+                   env={**os.environ, "WAYMARK_ASSETS": str(ASSETS)})
+
+
+def asset_files():
+    """Everything the apps read at run time. Hidden files stay out of the packages."""
+    return [path for path in sorted(ASSETS.rglob("*")) if path.is_file() and not path.name.startswith(".")]
+
+
+def mac_target(oldest):
+    return f"{platform.machine()}-apple-macos{oldest}"
 
 
 def macos(release, work):
@@ -49,16 +62,26 @@ def macos(release, work):
     info = dict(WaymarkDeveloper=app_info["developerName"], WaymarkProjectURL=app_info["projectURL"], CFBundleName="Waymark", CFBundleExecutable="Waymark",
                 CFBundleIdentifier="local.waymark.desktop", CFBundlePackageType="APPL",
                 CFBundleShortVersionString=release, CFBundleVersion=release,
-                CFBundleIconFile="AppIcon", LSUIElement=True, NSHighResolutionCapable=True)
+                CFBundleIconFile="AppIcon", LSUIElement=True, NSHighResolutionCapable=True, LSMinimumSystemVersion=MAC_OLDEST,
+                NSMicrophoneUsageDescription="Loop listens only while you hold the ` key, and types what you say. The sound stays on this Mac.")
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     shutil.copyfile(ROOT / "macos" / "AppIcon.icns", resources / "AppIcon.icns")
+    for path in asset_files():
+        target = resources / "assets" / path.relative_to(ASSETS)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
     cache = OUT / ".swift-cache"
-    run("xcrun", "swiftc", "-O", "-swift-version", "5", "-module-cache-path",
-        cache, *sorted(SOURCES.glob("*.swift")), "-o", binary)
+    swift = ["xcrun", "swiftc", "-O", "-swift-version", "5", "-module-cache-path", cache]
+    jobs = [subprocess.Popen(list(map(str, command)), cwd=ROOT) for command in (
+        [*swift, "-target", mac_target(MAC_OLDEST), *sorted(SOURCES.glob("*.swift")), "-o", binary],
+        [*swift, "-target", mac_target(EARS_OLDEST), EARS, "-o", binary.with_name("WaymarkEars")])]
+    if any([job.wait() for job in jobs]):
+        raise SystemExit("The Mac app did not compile. Dictation needs Xcode 26 or newer.")
+    run("codesign", "--force", "--sign", "-", "--identifier", "local.waymark.desktop.ears", binary.with_name("WaymarkEars"))
     run("codesign", "--force", "--sign", "-", app)
     run("codesign", "--verify", "--strict", app)
     archive = OUT / f"Waymark-{release}-macOS-{platform.machine()}.zip"
-    run("ditto", "-c", "-k", "--keepParent", app, work / archive.name)
+    run("ditto", "-c", "-k", "--norsrc", "--noextattr", "--keepParent", app, work / archive.name)
     (work / archive.name).replace(archive)
     print(archive)
 
@@ -70,7 +93,10 @@ def windows_kit(release):
                      "windows/motion.py", "windows/waymark.py", "windows/workflows.py",
                      "windows/library.py", "windows/native.py", "windows/smoke.py",
                      "windows/installer.iss", "windows/scan.ps1", "windows/transfer.py",
-                     "windows/playback.py", "windows/time_saved.py", "windows/celebration.py"):
+                     "windows/playback.py", "windows/time_saved.py", "windows/celebration.py",
+                     "windows/family.py", "windows/look.py", "windows/desk.py",
+                     "windows/ears.py", "windows/dictation.py", "windows/roman.py",
+                     *(path.relative_to(ROOT).as_posix() for path in asset_files())):
             kit.write(ROOT / name, "Waymark/" + name)
     print(archive)
 
@@ -132,7 +158,8 @@ def windows(release, work):
     run(python, "-m", "PyInstaller", "--noconfirm", "--onedir", "--noupx", "--windowed",
         "--name", name, "--specpath", work, "--workpath", work / "cache",
         "--distpath", work, "--version-file", metadata, "--add-data", f"{VERSION_FILE};.",
-        "--add-data", f"{ROOT / 'APP_INFO.json'};.", "--collect-submodules", "pynput", ROOT / "windows" / "waymark.py")
+        "--add-data", f"{ROOT / 'APP_INFO.json'};.", "--add-data", f"{ASSETS};assets",
+        "--icon", ASSETS / "loop" / "app.ico", "--collect-submodules", "pynput", "--hidden-import", "PIL._tkinter_finder", ROOT / "windows" / "waymark.py")
     payload = work / name
     scan = ["powershell.exe", "-NoProfile", "-File", ROOT / "windows" / "scan.ps1", "-ScanPath"]
     run(*scan, payload)
@@ -141,7 +168,7 @@ def windows(release, work):
         raise SystemExit("Install Inno Setup 6 from https://jrsoftware.org/isinfo.php and rebuild.")
     run(compiler, f"/DReleaseVersion={release}", f"/DDeveloperName={developer}",
         f"/DProjectURL={app_info['projectURL']}", f"/DPayloadDir={payload}",
-        f"/DInstallerDir={work}", ROOT / "windows" / "installer.iss")
+        f"/DInstallerDir={work}", f"/DArtDir={ASSETS / 'loop'}", ROOT / "windows" / "installer.iss")
     installer = work / f"Waymark-{release}-Windows-Setup.exe"
     run(*scan, installer)
     installed = work / "test-install"
@@ -178,8 +205,9 @@ def check(work):
     run(sys.executable, "-m", "unittest", "discover", "-s", "tests")
     if sys.platform == "darwin":
         swift = ["xcrun", "swiftc", "-swift-version", "5", "-module-cache-path", OUT / ".swift-cache"]
-        run(*swift, "-typecheck", *sorted(SOURCES.glob("*.swift")))
-        for case, source in [("area", "Areas"), ("speed", "PlaybackSpeed")]:
+        run(*swift, "-target", mac_target(MAC_OLDEST), "-typecheck", *sorted(SOURCES.glob("*.swift")))
+        run(*swift, "-target", mac_target(EARS_OLDEST), "-typecheck", EARS)
+        for case, source in [("area", "Areas"), ("speed", "PlaybackSpeed"), ("dictation", "HoldKey")]:
             shutil.copyfile(ROOT / "tests" / f"{case}-tests.swift", work / "main.swift")
             run(*swift, SOURCES / f"{source}.swift", work / "main.swift", "-o", work / case)
             run(work / case)
@@ -188,8 +216,8 @@ def check(work):
             work / "main.swift", "-o", work / "flows")
         run(work / "flows")
         shutil.copyfile(ROOT / "tests" / "time-saved-tests.swift", work / "main.swift")
-        run(*swift, SOURCES / "Models.swift", SOURCES / "Areas.swift", SOURCES / "TimeSaved.swift",
-            SOURCES / "Celebration.swift", work / "main.swift", "-o", work / "timesaved")
+        run(*swift, *(SOURCES / f"{name}.swift" for name in
+                      ("Models", "Areas", "Motion", "TimeSaved", "Family", "LoopLook", "Celebration")), work / "main.swift", "-o", work / "timesaved")
         run(work / "timesaved")
 
 

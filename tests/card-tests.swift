@@ -10,6 +10,7 @@ func check(_ result: Bool, line: Int = #line) {
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let controller = AppController()
+controller.timeSavedStore = TimeSavedStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("waymark-card-\(UUID().uuidString).json"))
 controller.setupOverlay()
 controller.setupPanel()
 controller.updateUI()
@@ -41,6 +42,7 @@ controller.onToggleCollapse()
 let panel = controller.panel!
 let original = panel.frame
 check(original.size == controller.miniBox.frame.size)
+check(controller.loopWindow.isVisible && controller.loopWindow.frame.width == AppController.miniLoopSize.width)
 
 func event(_ type: NSEvent.EventType, _ point: CGPoint, in window: NSWindow) -> NSEvent {
   NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 1,
@@ -63,6 +65,7 @@ let click = RecordedClick(x: 270, y: 180, t: 0, relX: 0, relY: 0, rectW: 0, rect
 controller.take = DesktopTake(schema: "test", recordedAt: "", platform: "", appName: "",
                               screenW: bounds.width, screenH: bounds.height, points: [], clicks: [click, click])
 controller.showReview(at: 1)
+check(!controller.loopWindow.isVisible) // Loop leaves the screen with his card
 let control = controller.areaViewMode!
 func select(_ mode: Int) {
   control.selectedSegment = mode
@@ -101,7 +104,7 @@ controller.areaMarkButton.performClick(nil)
 check(controller.overlayWin.ignoresMouseEvents)
 check(controller.areaUndo.isEmpty)
 controller.areaDoneButton.performClick(nil)
-check(controller.areaDraft == nil && panel.isVisible)
+check(controller.areaDraft == nil && panel.isVisible && controller.loopWindow.isVisible)
 
 // Time Saved badge, silent celebration overlay, and Esc/F8 hotkeys
 let tsTmp = FileManager.default.temporaryDirectory.appendingPathComponent("waymark-card-ts-\(UUID().uuidString).json")
@@ -120,11 +123,16 @@ check(controller.celebration.window?.canBecomeKey == false)
 controller.celebration.stopAll()
 check(!controller.celebration.isCelebrating)
 
+// Mail turns the home button orange, and Loop never catches clicks while he works
+check(controller.timeSavedStore.record.unreadPostcards == 1 && controller.mailBtn.title == "Mail · 1")
 controller.mode = .replaying
+controller.updateUI()
+check(controller.loopWindow.ignoresMouseEvents && controller.loopView.pose == .focus)
 controller.lastHotkeyTime = 0
 controller.handlePlaybackHotkey(keyCode: 100) // F8 -> pause
 check(controller.mode == .paused)
 controller.lastHotkeyTime = 0
 controller.handlePlaybackHotkey(keyCode: 53) // Esc -> stop
 check(controller.mode == .idle)
+check(!controller.loopWindow.ignoresMouseEvents && controller.loopView.pose == .calm)
 print("Compact player, area editor, time saved and celebration passed.")
