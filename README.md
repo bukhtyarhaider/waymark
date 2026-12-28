@@ -8,7 +8,7 @@ Waymark is a floating desktop recorder and player for **macOS and Windows**. It 
 
 ### Code signing policy
 
-Windows installers through v1.3.1 are unsigned. We are applying for free Windows signing through the SignPath Foundation. Approval is pending. The following attribution applies only to releases explicitly marked as signed under this program.
+Windows installers through v1.4.0 are unsigned. We are applying for free Windows signing through the SignPath Foundation. Approval is pending. The following attribution applies only to releases explicitly marked as signed under this program.
 
 Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
 
