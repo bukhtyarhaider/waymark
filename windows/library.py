@@ -37,6 +37,8 @@ class LibraryMixin:
             profile = self.profiles.save(name, self.take, self.model)
             self.active_profile_id = profile['id']
             self.active_profile_name = name
+            if hasattr(self, '_save_ui_state'):
+                self._save_ui_state()
             self._set_state(status='Saved', sub=f'{name} · {len(self.take["clicks"])} steps')
         except (OSError, ValueError) as exc:
             messagebox.showerror('Save profile', str(exc), parent=self.root)
@@ -79,6 +81,8 @@ class LibraryMixin:
             self.take = copy.deepcopy(profile['take'])
             self.model = {**self.model, **profile.get('model', {})}
             self.active_profile_id, self.active_profile_name = profile['id'], profile['name']
+            if hasattr(self, '_save_ui_state'):
+                self._save_ui_state()
             self._set_state(status='Loaded', sub=f'{profile["name"]} · {len(self.take["clicks"])} steps')
             self.on_clear_lines()
             win.destroy()
@@ -105,6 +109,8 @@ class LibraryMixin:
                     if self.active_profile_id == profile['id']:
                         self.active_profile_id = None
                         self.active_profile_name = None
+                        if hasattr(self, '_save_ui_state'):
+                            self._save_ui_state()
                     refresh()
                 except OSError as exc:
                     messagebox.showerror('Delete profile', str(exc), parent=win)

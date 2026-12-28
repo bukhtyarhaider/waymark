@@ -39,7 +39,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private let dataDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".waymark")
   var takeURL: URL { dataDir.appendingPathComponent("waymark-take.json") }
   var profileURL: URL { dataDir.appendingPathComponent("waymark-profile.json") }
+  var timeSavedURL: URL { dataDir.appendingPathComponent("time-saved.json") }
   var profilesDir: URL { dataDir.appendingPathComponent("profiles", isDirectory: true) }
+  lazy var timeSavedStore = TimeSavedStore(fileURL: timeSavedURL)
+  let celebration = CelebrationOverlayController()
 
   var panel: FloatingPanel!
   var overlayWin: NSWindow!
@@ -55,8 +58,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var subLabel: NSTextField!
   var feedLabel: NSTextField!
   var libraryWindow: FloatingPanel?
+  var timeSavedWindow: FloatingPanel?
+  var timeSavedViewModel: TimeSavedViewModel?
   var libraryBtn: CardButton!
   var areasBtn: CardButton!
+  var timeSavedBtn: CardButton!
   var idleControls: [CardButton] = []
   var profileBtn: CardButton!
   var saveProfileBtn: CardButton!
@@ -144,6 +150,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var lastTick: CFTimeInterval = 0
   var activeRunColor: NSColor = .systemBlue
   var runCounter: Int = 0
+  var lastHotkeyTime: CFTimeInterval = 0
+
+  // Time Saved replay session tracking
+  var sessionWorkSeconds: Double = 0
+  var sessionHumanSeconds: Double = 0
+  var sessionReps: Int = 0
+  var sessionSteps: Int = 0
+  var pendingRepWorkSeconds: Double = 0
+  var pendingRepHumanSeconds: Double = 0
+  var pendingRepSteps: Int = 0
+  var replayProfileName: String = "Unsaved"
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSApp.setActivationPolicy(.accessory)
@@ -182,6 +199,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
        let loaded = try? JSONDecoder().decode(DesktopTake.self, from: data),
        !loaded.clicks.isEmpty {
       take = loaded
+    }
+    if let savedStyle = UserDefaults.standard.string(forKey: "waymark.style"),
+       let idx = styles.firstIndex(of: savedStyle) {
+      styleIdx = idx
     }
     reloadSavedProfiles()
     if let lastId = UserDefaults.standard.string(forKey: "waymark.activeProfileId"),

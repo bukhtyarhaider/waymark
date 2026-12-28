@@ -102,4 +102,29 @@ check(controller.overlayWin.ignoresMouseEvents)
 check(controller.areaUndo.isEmpty)
 controller.areaDoneButton.performClick(nil)
 check(controller.areaDraft == nil && panel.isVisible)
-print("Compact player and area editor passed.")
+
+// Time Saved badge, silent celebration overlay, and Esc/F8 hotkeys
+let tsTmp = FileManager.default.temporaryDirectory.appendingPathComponent("waymark-card-ts-\(UUID().uuidString).json")
+defer { try? FileManager.default.removeItem(at: tsTmp) }
+controller.timeSavedStore = TimeSavedStore(fileURL: tsTmp)
+controller.updateUI()
+check(controller.timeSavedBtn.title.contains("Saved 0s"))
+let unlocked = controller.timeSavedStore.recordProgress(workSeconds: 40, humanSeconds: 65, runs: 5, steps: 20)
+check(unlocked.map { $0.id } == ["first_minute"])
+controller.updateUI()
+check(controller.timeSavedBtn.title.contains("Saved 1m 5s"))
+controller.triggerMilestoneCelebration(Milestone.all[0], forceOverlay: true, silent: true)
+check(controller.celebration.isCelebrating)
+check(controller.celebration.window?.ignoresMouseEvents == true)
+check(controller.celebration.window?.canBecomeKey == false)
+controller.celebration.stopAll()
+check(!controller.celebration.isCelebrating)
+
+controller.mode = .replaying
+controller.lastHotkeyTime = 0
+controller.handlePlaybackHotkey(keyCode: 100) // F8 -> pause
+check(controller.mode == .paused)
+controller.lastHotkeyTime = 0
+controller.handlePlaybackHotkey(keyCode: 53) // Esc -> stop
+check(controller.mode == .idle)
+print("Compact player, area editor, time saved and celebration passed.")

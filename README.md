@@ -8,7 +8,7 @@ Waymark is a floating desktop recorder and player for **macOS and Windows**. It 
 
 ### Code signing policy
 
-Windows installers through v1.3.1 are unsigned. We are applying for free Windows signing through the SignPath Foundation. Approval is pending. The following attribution applies only to releases explicitly marked as signed under this program.
+Windows installers through v1.4.0 are unsigned. We are applying for free Windows signing through the SignPath Foundation. Approval is pending. The following attribution applies only to releases explicitly marked as signed under this program.
 
 Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
 
@@ -73,10 +73,19 @@ For a future major release, first create a separate branch, for example `git swi
 
 1. Choose **Test** to check motion and trails. Type a **Repeat** count from 1 to 500 or use − and +. The field accepts whole numbers only. Leaving it blank restores the last valid count. Start with 1 for a new workflow.
 2. Choose **Record**, click a harmless control, and check the counter before choosing **Done**. On Mac, save the profile and optionally review its click areas.
-3. Restore the target window and choose **Start**. Move the pointer to interrupt playback or use **Stop**.
-4. Choose **−** in the header to minimize. Drag the compact status text to move it. Click the text to expand. On Mac, the separate playback button stays usable.
+3. Restore the target window and choose **Start**. Move the pointer, press **Escape**, or use **Stop** to stop playback, or press **F8** to pause and resume.
+4. Choose **−** in the header to minimize. Drag the compact status text to move it. Click the text to expand. The separate playback button stays usable on both Mac and Windows.
 
-Both platforms support saved profiles, click areas, drag gestures, clipboard actions, workflow playback and trails. Windows also records keyboard taps, shortcuts, right/middle clicks and scrolling. The Mac app also provides Accessibility target matching, playback speed controls and its on-screen area review tools. Record workflows on the platform where they will run; Windows rejects Mac takes rather than replaying Mac shortcuts or targets incorrectly.
+Both platforms support saved profiles (with renaming in Library), click areas, drag gestures, clipboard actions, workflow playback, trails, and **Time Saved & Milestones** tracking. Windows also records keyboard taps, shortcuts, right/middle clicks and scrolling. The Mac app also provides Accessibility target matching, playback speed controls and its on-screen area review tools. Record workflows on the platform where they will run; Windows rejects Mac takes rather than replaying Mac shortcuts or targets incorrectly.
+
+### Time saved, milestones, confetti and voice celebrations
+
+Waymark tracks how long it actively executes workflows (excluding pauses and **Test** runs) and compares that against an estimated manual human duration based on each step's recorded timing, pointer travel distance, action type, and multi-repetition overhead.
+
+- Click the **★ Saved** strip on the card (or choose **Time Saved & Milestones…** from the Mac profile menu) to view **Today**, **Last 7 Days**, **Last 30 Days**, and **All Time** totals, active work time vs. manual pace, an estimate for the currently loaded workflow, and recent run history.
+- Waymark celebrates three milestones — **1 Minute**, **1 Hour**, and **24 Hours (1 Full Day)** — with a click-through, non-activating confetti and banner overlay plus an ascending sparkle chime and spoken voice announcement.
+- Use **Preview celebration** or **Replay** on unlocked badges to test the overlay and voice anytime, or toggle **Voice & chime** and **Confetti overlay** independently in the Time Saved window.
+- History is stored locally in `~/.waymark/time-saved.json` on Mac and `%LOCALAPPDATA%\Waymark\time-saved.json` on Windows and is preserved across upgrades.
 
 ### Review areas and drags
 

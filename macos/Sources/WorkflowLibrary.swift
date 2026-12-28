@@ -17,6 +17,7 @@ struct WorkflowLibrary: View {
   private var profiles: [SavedProfile] { filter.profiles }
   private var activeID: String? { filter.activeID }
   let open: (SavedProfile, LibraryAction) -> Void
+  let rename: (SavedProfile) -> Void
   let delete: (SavedProfile) -> Void
   let dismiss: () -> Void
   let importFlow: () -> Void
@@ -66,6 +67,9 @@ struct WorkflowLibrary: View {
       HStack {
         Text(profile.name).font(.title2).bold().lineLimit(1).help(profile.name)
         Spacer()
+        Button(action: { rename(profile) }) {
+          Label("Rename", systemImage: "pencil")
+        }.help("Rename this saved profile")
         Button(action: { delete(profile) }) {
           Label("Delete", systemImage: "trash").foregroundColor(.red)
         }.help("Move this saved profile to Trash")

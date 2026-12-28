@@ -30,6 +30,8 @@ class TransferMixin:
             self.take = take
             self.model = {**self.model, **model}
             self.active_profile_id, self.active_profile_name = profile['id'], name
+            if hasattr(self, '_save_ui_state'):
+                self._save_ui_state()
             self.on_clear_lines()
             self._set_state(status='Imported', sub=f'{name} · {len(take["clicks"])} steps · review before Start')
             try:

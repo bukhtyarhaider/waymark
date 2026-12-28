@@ -54,6 +54,9 @@ extension AppController {
     exportFlow.target = self
     exportFlow.isEnabled = take?.hasRecordedInput == true
     menu.addItem(exportFlow)
+    let timeSaved = NSMenuItem(title: "Time Saved & Milestones…", action: #selector(onOpenTimeSaved), keyEquivalent: "")
+    timeSaved.target = self
+    menu.addItem(timeSaved)
     let about = NSMenuItem(title: "About Waymark…", action: #selector(onAbout), keyEquivalent: "")
     about.target = self
     menu.addItem(about)

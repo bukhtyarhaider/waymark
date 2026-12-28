@@ -31,7 +31,7 @@ extension AppController {
   func setupPanel() {
     let vis = NSScreen.screens.first?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
     let w: CGFloat = 362
-    let h: CGFloat = 306
+    let h: CGFloat = 338
     let rect = NSRect(x: vis.maxX - w - 24, y: vis.minY + 24, width: w, height: h)
 
     panel = FloatingPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -136,16 +136,19 @@ extension AppController {
     styleBtn.toolTip = "Cycle through Smarter, Learned, Explore and Rigid"
     speedBtn = button("Speed", #selector(onSpeedMenu), 251, 226, 97, 29, size: 11.5)
     speedBtn.toolTip = "Pointer speed for playback and Test. Clicks, waits and drags keep their timing."
+    timeSavedBtn = button("★ Saved 0s · Next 1m (0%)", #selector(onOpenTimeSaved), 14, 263, 334, 28, size: 11.5)
+    timeSavedBtn.setStyle(bg: NSColor(white: 1, alpha: 0.06), fg: NSColor(srgbRed: 0.99, green: 0.84, blue: 0.35, alpha: 1.0))
+    timeSavedBtn.setAccessibilityLabel("Time saved and milestones")
     let rule = NSBox()
     rule.boxType = .separator
-    place(rule, 15, 264, 332, 1)
-    testBtn = button("Test", #selector(onTest), 10, 269, 53, quiet: true)
-    linesBtn = button("Lines: On", #selector(onToggleLines), 64, 269, 78, quiet: true)
-    clearBtn = button("Clear", #selector(onClearLines), 144, 269, 55, quiet: true)
+    place(rule, 15, 299, 332, 1)
+    testBtn = button("Test", #selector(onTest), 10, 304, 53, quiet: true)
+    linesBtn = button("Lines: On", #selector(onToggleLines), 64, 304, 78, quiet: true)
+    clearBtn = button("Clear", #selector(onClearLines), 144, 304, 55, quiet: true)
     clearBtn.toolTip = "Clear on-screen trails"
-    loadBtn = button("Import", #selector(onImportFlow), 203, 269, 66, quiet: true)
-    saveProfileBtn = button("Save as", #selector(onSaveProfilePrompt), 271, 269, 78, quiet: true)
-    idleControls = [minus, plus, styleBtn, speedBtn, libraryBtn, loadBtn, about]
+    loadBtn = button("Import", #selector(onImportFlow), 203, 304, 66, quiet: true)
+    saveProfileBtn = button("Save as", #selector(onSaveProfilePrompt), 271, 304, 78, quiet: true)
+    idleControls = [minus, plus, styleBtn, speedBtn, libraryBtn, loadBtn, about, timeSavedBtn]
 
     miniBtn = CardButton(title: "Waymark", target: self, action: #selector(onToggleCollapse), fontSize: 12, weight: .semibold)
     miniBtn.setStyle(bg: .clear)
