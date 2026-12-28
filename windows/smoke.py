@@ -176,7 +176,7 @@ def run(app):
 
             def read(name):
                 path = folder / name
-                return json.loads(path.read_text()) if path.exists() else None
+                return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
             deadline = time.monotonic() + 10
             while not (folder / 'ready.json').exists():
