@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Waymark for Windows. Records desktop workflows, keyboard shortcuts, drags and click areas."""
 
+from collections import deque
 import ctypes
 import datetime
 import json
@@ -19,6 +20,8 @@ from transfer import TransferMixin
 from native import (clipboard_sequence, foreground_window, is_own_window, activate,
                     post_pointer, post_button, post_scroll, display_scale, WAYMARK_INPUT_TAG)
 from playback import PlaybackPaused, MotionGuard, SPEEDS, SENSITIVITIES, preferences, motion_frames
+from time_saved import TimeSavedStore, estimate_step_human_seconds, format_duration
+from celebration import CelebrationOverlay, TimeSavedMixin
 
 if sys.platform == "win32":
     try:
@@ -153,7 +156,7 @@ class ScreenOverlay:
         c.create_rectangle(*card, fill=CHROMA_KEY, outline="")
 
 
-class WaymarkFloatingApp(LibraryMixin, TransferMixin):
+class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
     def __init__(self):
         self.app_version = VERSION
         self.app_info = dict(APP_INFO)
@@ -168,6 +171,10 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
         self.screen_w = self.root.winfo_screenwidth()
         self.screen_h = self.root.winfo_screenheight()
         self.overlay = ScreenOverlay(self.root, self.screen_w, self.screen_h)
+        self.celebration = CelebrationOverlay(self.root, self.screen_w, self.screen_h)
+        self.celebration_queue = deque()
+        self.time_saved = TimeSavedStore(os.path.join(BASE_DIR, "time-saved.json"))
+        self.ui_state_path = os.path.join(BASE_DIR, "ui-state.json")
 
         self.mouse_ctrl = mouse.Controller()
         self.keyboard_ctrl = keyboard.Controller()
@@ -181,6 +188,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
         self.target_window = 0
         self.active_profile_id = None
         self.active_profile_name = None
+        self._save_ui_state()
         self.take_path = DEFAULT_TAKE_PATH
         self.profiles = ProfileStore(os.path.join(BASE_DIR, 'profiles'))
         self.listener = None
@@ -222,6 +230,8 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
         self.style_index = 0
         self.collapsed = False
         self.drag_origin = (0, 0)
+        self._load_ui_state()
+        self.state["sub"] = self._default_sub()
 
         self._build_ui()
         self.root.update_idletasks()
@@ -236,8 +246,39 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
 
     def _default_sub(self) -> str:
         if self.take:
-            return f"{len(self.take['clicks'])} steps ready · recorded timing"
+            prefix = f"{self.active_profile_name} · " if self.active_profile_name else ""
+            return f"{prefix}{len(self.take['clicks'])} steps ready · recorded timing"
         return "Click Test to verify, or Record to teach a task"
+
+    def _load_ui_state(self):
+        try:
+            data = json.loads(open(self.ui_state_path, "r", encoding="utf-8").read())
+        except (OSError, ValueError, TypeError):
+            return
+        if not isinstance(data, dict):
+            return
+        style = data.get("style")
+        if style in STYLES:
+            self.style_index = STYLES.index(style)
+        saved_id = data.get("activeProfileId")
+        if isinstance(saved_id, str) and saved_id:
+            profiles, _ = self.profiles.list()
+            for profile in profiles:
+                if profile["id"] == saved_id:
+                    self.active_profile_id = profile["id"]
+                    self.active_profile_name = profile["name"]
+                    self.take = profile["take"]
+                    self.model = {**self.model, **profile.get("model", {})}
+                    break
+
+    def _save_ui_state(self):
+        path = getattr(self, "ui_state_path", None)
+        if not path:
+            return
+        try:
+            atomic_json(path, dict(style=STYLES[self.style_index], activeProfileId=self.active_profile_id))
+        except OSError:
+            pass
 
     def _load_initial_model(self):
         model = dict(DEFAULT_MODEL)
@@ -378,10 +419,20 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
         row4.pack(fill="x", pady=(8, 0))
         for label, command in [("Save profile", self.on_save_profile), ("Library", self.on_library), ("Areas & drags", self.on_steps)]:
             self._make_btn(row4, label, command, padx=7, pady=3).pack(side="left", padx=(0, 5))
-        self.mini = tk.Frame(self.root, bg="#111827", highlightbackground="#374151", highlightthickness=1, padx=10, pady=7)
+
+        self.time_saved_btn = self._make_btn(
+            self.card, self._time_saved_badge_text(), self.on_time_saved,
+            bg="#1E293B", fg="#FDE047", font=("TkDefaultFont", 8, "bold"), padx=8, pady=4
+        )
+        self.time_saved_btn.pack(fill="x", pady=(8, 0))
+
+        self.mini = tk.Frame(self.root, bg="#111827", highlightbackground="#374151", highlightthickness=1, padx=8, pady=5)
         self.mini_lbl = tk.Label(self.mini, text="Waymark · Ready", bg="#111827", fg="#FFFFFF",
                                  font=("TkDefaultFont", 9, "bold"), cursor="hand2")
-        self.mini_lbl.pack(side="left")
+        self.mini_lbl.pack(side="left", padx=(2, 8))
+        self.mini_play_btn = self._make_btn(self.mini, "▶", self.on_run_or_pause, bg="#1D4ED8", fg="#FFFFFF",
+                                            font=("TkDefaultFont", 9, "bold"), padx=7, pady=2)
+        self.mini_play_btn.pack(side="right")
         for widget in (self.mini, self.mini_lbl):
             widget.bind("<ButtonPress-1>", self._start_drag)
             widget.bind("<B1-Motion>", self._on_drag)
@@ -445,6 +496,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
                 return
         self.style_index = (self.style_index + 1) % len(STYLES)
         self._style_btn(self.style_btn, text=f"Style: {STYLE_LABELS[STYLES[self.style_index]]}")
+        self._save_ui_state()
 
     def on_toggle_lines(self):
         self.overlay.visible = not self.overlay.visible
@@ -487,27 +539,39 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
         self.status_lbl.config(text=st["status"])
         self.sub_lbl.config(text=st["sub"])
         self.mini_lbl.config(text=f"Waymark · {st['status']}")
+        if hasattr(self, "time_saved_btn"):
+            self._style_btn(self.time_saved_btn, text=self._time_saved_badge_text())
 
         if mode == "recording":
             self.status_lbl.config(fg="#FCA5A5")
             self._style_btn(self.rec_btn, text="Done", bg="#DC2626", fg="#FFFFFF")
             self._style_btn(self.run_btn, text="Start", bg="#1F2937", fg="#6B7280")
+            if hasattr(self, "mini_play_btn"):
+                self._style_btn(self.mini_play_btn, text="■", bg="#DC2626", fg="#FFFFFF")
         elif mode in ("running", "resuming"):
             self.status_lbl.config(fg="#6EE7B7")
             self._style_btn(self.rec_btn, text="Record", bg="#1F2937", fg="#6B7280")
             self._style_btn(self.run_btn, text="Pause", bg="#B45309", fg="#FFFFFF")
+            if hasattr(self, "mini_play_btn"):
+                self._style_btn(self.mini_play_btn, text="❚❚", bg="#B45309", fg="#FFFFFF")
         elif mode == "paused":
             self.status_lbl.config(fg="#FCD34D")
             self._style_btn(self.rec_btn, text="Record", bg="#1F2937", fg="#6B7280")
             self._style_btn(self.run_btn, text="Retry step" if st.get("retry_step") else "Resume", bg="#1D4ED8", fg="#FFFFFF")
+            if hasattr(self, "mini_play_btn"):
+                self._style_btn(self.mini_play_btn, text="▶", bg="#1D4ED8", fg="#FFFFFF")
         elif mode == "testing":
             self.status_lbl.config(fg="#93C5FD")
             self._style_btn(self.run_btn, text="Testing…", bg="#1F2937", fg="#9CA3AF")
+            if hasattr(self, "mini_play_btn"):
+                self._style_btn(self.mini_play_btn, text="■", bg="#1F2937", fg="#FFFFFF")
         else:
             self.status_lbl.config(fg="#93C5FD")
             self._style_btn(self.rec_btn, text="Record", bg="#1F2937", fg="#FCA5A5")
             label = f"Start {self.repeat_count}×" if self.repeat_count > 1 else "Start"
             self._style_btn(self.run_btn, text=label, bg="#1D4ED8" if self.take else "#1F2937", fg="#FFFFFF" if self.take else "#9CA3AF")
+            if hasattr(self, "mini_play_btn"):
+                self._style_btn(self.mini_play_btn, text="▶", bg="#1D4ED8" if self.take else "#1F2937", fg="#FFFFFF" if self.take else "#9CA3AF")
 
         if mode == 'paused':
             if not self.recovery_row.winfo_manager():
@@ -584,6 +648,12 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
         except Exception:
             pass
         self._apply_ui()
+        pending_milestones = []
+        with self.lock:
+            while self.celebration_queue:
+                pending_milestones.append(self.celebration_queue.popleft())
+        for milestone in pending_milestones:
+            self._trigger_celebration(milestone)
         self.root.after(33, self._tick_ui)
 
     def _point_inside_self(self, x: float, y: float) -> bool:
@@ -780,6 +850,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
         clicks = [{**c, "t": max(0, c["t"] - t0), **({'endT': c['endT'] - t0} if 'endT' in c else {})} for c in self.rec_clicks]
         self.active_profile_id = None
         self.active_profile_name = None
+        self._save_ui_state()
         self.model = fit_model_from_take(points, [c for c in clicks if c.get("kind") == "click"], self.model)
         self.take = {
             "schema": "waymark-desktop-take",
@@ -802,7 +873,9 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
 
     def on_run_or_pause(self):
         mode = self.state['mode']
-        if mode == 'recording':
+        if mode == 'testing':
+            self.on_stop()
+        elif mode == 'recording':
             self._stop_recording()
         elif mode in ('running', 'resuming'):
             self._request_pause('Paused by you')
@@ -1075,6 +1148,29 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
                     self._request_pause('Paused with F8')
         escape = keyboard.Listener(on_press=on_key)
         pointer = mouse.Listener(win32_event_filter=self._pointer_filter)
+        time_saved = getattr(self, 'time_saved', None)
+        celebration_queue = getattr(self, 'celebration_queue', None)
+        profile_name = getattr(self, 'active_profile_name', None) or 'Unsaved'
+        session_work, session_human, session_reps, session_steps = 0.0, 0.0, 0, 0
+        pending_work, pending_human, pending_steps = 0.0, 0.0, 0
+
+        def flush_progress(completed_rep: bool):
+            nonlocal session_work, session_human, session_reps, session_steps
+            nonlocal pending_work, pending_human, pending_steps
+            if time_saved is None or (pending_steps == 0 and pending_work <= 0):
+                return
+            reps_done = 1 if completed_rep else 0
+            unlocked = time_saved.record_progress(pending_work, pending_human, reps_done, pending_steps)
+            session_work += pending_work
+            session_human += pending_human
+            session_reps += reps_done
+            session_steps += pending_steps
+            pending_work, pending_human, pending_steps = 0.0, 0.0, 0
+            if unlocked and celebration_queue is not None:
+                with self.lock:
+                    for milestone in unlocked:
+                        celebration_queue.append(milestone)
+
         try:
             escape.start()
             pointer.start()
@@ -1097,15 +1193,25 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
                     total_steps=len(take['clicks']), status=f'Running · {rep}/{total_reps}',
                     sub=f'Step {index + 1}/{len(take["clicks"])} · F8 pauses · Escape stops')
                 started = None
+                gap_started = None
+                is_initial_countdown = (rep == 1 and index == 0)
                 try:
                     context['phase'] = 'gap'
-                    if not self._sleep_interruptible(context.get('gap_remaining', 0)):
+                    gap_dur = context.get('gap_remaining', 0)
+                    if gap_dur > 0:
+                        gap_started = time.perf_counter()
+                    if not self._sleep_interruptible(gap_dur):
                         return
+                    if gap_started is not None and not is_initial_countdown:
+                        context['gap_work'] = context.get('gap_work', 0.0) + max(0.0, time.perf_counter() - gap_started)
+                    gap_started = None
                     context['gap_remaining'] = 0
                     started = time.perf_counter()
                     if not self._execute_step(step, context, model, style, sx, sy, baseline):
                         return
                 except PlaybackPaused as pause:
+                    if gap_started is not None and not is_initial_countdown:
+                        context['gap_work'] = context.get('gap_work', 0.0) + max(0.0, time.perf_counter() - gap_started)
                     if started is not None:
                         context['elapsed'] = context.get('elapsed', 0) + time.perf_counter() - started
                     if context['phase'] == 'gap' and pause.remaining is not None:
@@ -1114,6 +1220,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
                         return
                     if self.restart_requested.is_set():
                         self.restart_requested.clear()
+                        flush_progress(completed_rep=False)
                         rep, index, previous_end, previous_duration = 1, 0, 0, 0
                         baseline = clipboard_sequence()
                         context = {'gap_remaining': 0}
@@ -1122,9 +1229,13 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
                             self.ov_markers = []
                         continue
                     continue  # Retry only the unfinished portion; completed input is never repeated.
+                step_active = max(0.0, context.get('elapsed', 0.0) + (time.perf_counter() - started))
+                pending_work += context.get('gap_work', 0.0) + step_active
+                pending_human += estimate_step_human_seconds(take['clicks'], index, rep)
+                pending_steps += 1
                 baseline = context.get('baseline', baseline)
                 previous_end = step.get('endT', step['t'])
-                previous_duration = max(0, context.get('elapsed', 0) + time.perf_counter() - started - (previous_end - step['t']) / 1000)
+                previous_duration = max(0, step_active - (previous_end - step['t']) / 1000)
                 with self.lock:
                     destination = context.get('destination')
                     if destination:
@@ -1132,6 +1243,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
                         self.dirty_overlay = True
                 index += 1
                 if index == len(take['clicks']):
+                    flush_progress(completed_rep=True)
                     rep += 1
                     index, previous_end, previous_duration = 0, 0, 0
                     if rep <= total_reps:
@@ -1139,10 +1251,14 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
                 else:
                     context = {'gap_remaining': max(0, (take['clicks'][index]['t'] - previous_end) / 1000 - previous_duration)}
             if not self.stop_event.is_set():
-                self._set_state(status=f'Done · {total_reps}/{total_reps}', sub='All recorded steps completed')
+                saved_note = f' · saved ~{format_duration(session_human)}' if session_steps > 0 else ''
+                self._set_state(status=f'Done · {total_reps}/{total_reps}', sub='All recorded steps completed' + saved_note)
         except Exception as exc:
             self._set_state(status='Stopped', sub=str(exc))
         finally:
+            flush_progress(completed_rep=False)
+            if time_saved is not None and session_steps > 0:
+                time_saved.append_session(profile_name, session_reps, session_steps, session_work, session_human)
             escape.stop()
             pointer.stop()
             with self.lock:
@@ -1167,6 +1283,7 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
                 self.take = candidate
                 self.active_profile_id = None
                 self.active_profile_name = None
+                self._save_ui_state()
                 if isinstance(data.get("points"), list):
                     self.model = fit_model_from_take(data["points"], data["clicks"], self.model)
                 self._set_state(status="Loaded", sub=f"{len(data['clicks'])} steps loaded from {os.path.basename(path)}")
@@ -1182,6 +1299,8 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin):
     def on_close(self):
         self.stop_event.set()
         self.pause_event.set()
+        if hasattr(self, 'celebration'):
+            self.celebration.stop()
         if self.listener is not None:
             try:
                 self.listener.stop()

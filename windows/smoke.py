@@ -56,6 +56,7 @@ def input_fixture(folder):
 
 
 def run(app):
+    os.environ["WAYMARK_SILENT"] = "1"
     from pynput import keyboard, mouse
     app.toggle_collapse()
     app.toggle_collapse()
@@ -148,7 +149,7 @@ def run(app):
             marked_step = app.take['clicks'][0]
             marked_step['markedArea'] = {'selection': dict(x=marked_step['x'] - 8,
                 y=marked_step['y'] - 6, width=16, height=12)}
-            for command in [app.on_library, app.on_steps, app.on_about]:
+            for command in [app.on_library, app.on_steps, app.on_time_saved, app.on_about]:
                 command()
                 app.root.update()
                 for widget in app.root.winfo_children():
@@ -239,7 +240,17 @@ def run(app):
             pump(0.15)
             if app.state['status'] != 'Done · 1/1' or read('result.json') != {'text': 'Waymark clipboard test', 'drops': 1}:
                 raise RuntimeError(f'Pause/resume replay failed: {app.state}')
-            print('Smart movement, speed persistence, jitter tolerance and native pause/resume checks passed', flush=True)
+            if app.time_saved.record['totalSteps'] == 0 or app.time_saved.record['totalSavedSeconds'] <= 0:
+                raise RuntimeError(f'Time saved was not recorded during replay: {app.time_saved.record}')
+            if not app.time_saved.record['sessions']:
+                raise RuntimeError('Time saved session history was empty after replay')
+            from time_saved import MILESTONES
+            app._trigger_celebration(MILESTONES[0], force_overlay=True, silent=True)
+            pump(0.1)
+            if not app.celebration.active:
+                raise RuntimeError('Celebration overlay did not start')
+            app.celebration.stop()
+            print('Smart movement, speed persistence, jitter tolerance, time saved and celebration checks passed', flush=True)
             app.profiles.delete(profile['id'])
             print('Windows native record/copy/paste/replay and Library/Areas checks passed', flush=True)
         finally:
