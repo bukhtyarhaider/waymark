@@ -239,6 +239,35 @@ class ReplayTimeSavedIntegrationTests(unittest.TestCase):
             self.assertLessEqual(app.time_saved.record["totalSteps"], 1)
             self.assertEqual(app.time_saved.record["totalRuns"], 0)
 
+    def test_ui_state_roundtrip_and_defensive_save(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self._app(Path(tmp) / "time-saved.json")
+            app.ui_state_path = str(Path(tmp) / "ui-state.json")
+            app.profiles = self.module.ProfileStore(Path(tmp) / "profiles")
+            app.model = {}
+            app.take = None
+            app.active_profile_id = None
+            app.active_profile_name = None
+            # Defensive even if style_index is not yet set
+            app._save_ui_state()
+            app.style_index = 2  # explore
+            profile = app.profiles.save("Saved Task", dict(screenW=1000, screenH=800, platform="win32", points=[], clicks=[dict(x=10, y=10, t=0)]), {})
+            app.active_profile_id = profile["id"]
+            app._save_ui_state()
+
+            restored = self._app(Path(tmp) / "time-saved.json")
+            restored.ui_state_path = app.ui_state_path
+            restored.profiles = app.profiles
+            restored.model = {}
+            restored.take = None
+            restored.style_index = 0
+            restored.active_profile_id = None
+            restored.active_profile_name = None
+            restored._load_ui_state()
+            self.assertEqual(restored.style_index, 2)
+            self.assertEqual(restored.active_profile_id, profile["id"])
+            self.assertEqual(restored.active_profile_name, "Saved Task")
+
 
 if __name__ == "__main__":
     unittest.main()

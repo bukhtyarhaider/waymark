@@ -188,7 +188,6 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
         self.target_window = 0
         self.active_profile_id = None
         self.active_profile_name = None
-        self._save_ui_state()
         self.take_path = DEFAULT_TAKE_PATH
         self.profiles = ProfileStore(os.path.join(BASE_DIR, 'profiles'))
         self.listener = None
@@ -252,7 +251,8 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
 
     def _load_ui_state(self):
         try:
-            data = json.loads(open(self.ui_state_path, "r", encoding="utf-8").read())
+            with open(self.ui_state_path, "r", encoding="utf-8") as state_file:
+                data = json.load(state_file)
         except (OSError, ValueError, TypeError):
             return
         if not isinstance(data, dict):
@@ -275,8 +275,10 @@ class WaymarkFloatingApp(LibraryMixin, TransferMixin, TimeSavedMixin):
         path = getattr(self, "ui_state_path", None)
         if not path:
             return
+        idx = getattr(self, "style_index", 0)
+        style = STYLES[idx] if 0 <= idx < len(STYLES) else STYLES[0]
         try:
-            atomic_json(path, dict(style=STYLES[self.style_index], activeProfileId=self.active_profile_id))
+            atomic_json(path, dict(style=style, activeProfileId=getattr(self, "active_profile_id", None)))
         except OSError:
             pass
 
@@ -1323,11 +1325,12 @@ if __name__ == "__main__":
         from smoke import input_fixture
         input_fixture(sys.argv[sys.argv.index('--input-fixture') + 1])
         sys.exit(0)
-    app = WaymarkFloatingApp()
     if "--smoke-test" in sys.argv:
         from smoke import run
+        app = None
         exit_code = 0
         try:
+            app = WaymarkFloatingApp()
             run(app)
         except Exception:
             import traceback
@@ -1336,6 +1339,8 @@ if __name__ == "__main__":
                 with open(os.environ['WAYMARK_SMOKE_LOG'], 'w', encoding='utf-8') as log:
                     log.write(traceback.format_exc())
         finally:
-            app.on_close()
+            if app is not None:
+                app.on_close()
         sys.exit(exit_code)
+    app = WaymarkFloatingApp()
     app.run()
