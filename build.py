@@ -69,7 +69,8 @@ def windows_kit(release):
         for name in ("build.py", "Build-Windows.bat", "VERSION", "APP_INFO.json", "README.md", "windows/requirements.txt",
                      "windows/motion.py", "windows/waymark.py", "windows/workflows.py",
                      "windows/library.py", "windows/native.py", "windows/smoke.py",
-                     "windows/installer.iss", "windows/scan.ps1", "windows/transfer.py", "windows/playback.py"):
+                     "windows/installer.iss", "windows/scan.ps1", "windows/transfer.py",
+                     "windows/playback.py", "windows/time_saved.py", "windows/celebration.py"):
             kit.write(ROOT / name, "Waymark/" + name)
     print(archive)
 
@@ -186,6 +187,10 @@ def check(work):
         run(*swift, SOURCES / "Models.swift", SOURCES / "Areas.swift", SOURCES / "FlowFiles.swift",
             work / "main.swift", "-o", work / "flows")
         run(work / "flows")
+        shutil.copyfile(ROOT / "tests" / "time-saved-tests.swift", work / "main.swift")
+        run(*swift, SOURCES / "Models.swift", SOURCES / "Areas.swift", SOURCES / "TimeSaved.swift",
+            SOURCES / "Celebration.swift", work / "main.swift", "-o", work / "timesaved")
+        run(work / "timesaved")
 
 
 def main():
