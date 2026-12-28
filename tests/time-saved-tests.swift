@@ -108,7 +108,30 @@ expect(reloaded.record.totalSavedSeconds == 0)
 expect(reloaded.record.unlockedMilestones.isEmpty)
 expect(reloaded.record.celebrationVoice == false)
 
-// 4. Celebration fanfare WAV synthesis sanity check
+// 4. Postcards: every brother writes once, old records get their mail, reading and savings per job survive a reload
+expect(FamilyStory.shared.crew.count == 15, "family.json is missing")
+let mailURL = tmpDir.appendingPathComponent("mail.json")
+try #"{"totalRuns": 12, "totalSteps": 90, "totalSavedSeconds": 200}"#.write(to: mailURL, atomically: true, encoding: .utf8)
+let mail = TimeSavedStore(fileURL: mailURL)
+mail.deliverPostcards(at: now)
+expect(Set(mail.record.postcards.keys) == ["zoop", "docred"], "cards earned before the update arrive")
+_ = mail.recordProgress(workSeconds: 5, humanSeconds: 10, runs: 1, steps: 10, at: now)
+expect(mail.record.postcards["sift"] != nil && mail.record.unreadPostcards == 3, "100 steps")
+mail.markPostcardRead("sift")
+mail.markPostcardRead("patch") // has not written yet
+mail.appendSession(profileName: "Invoices", jobID: "a", reps: 2, steps: 8, workSeconds: 5, savedSeconds: 9, at: now)
+mail.appendSession(profileName: "Invoices", jobID: "a", reps: 1, steps: 4, workSeconds: 3, savedSeconds: 6, at: now)
+mail.appendSession(profileName: "Deleted", jobID: "b", reps: 1, steps: 4, workSeconds: 3, savedSeconds: 99, at: now)
+let again = TimeSavedStore(fileURL: mailURL)
+expect(again.record.unreadPostcards == 2 && again.record.postcardsRead == ["sift"])
+let best = again.record.topJobs(names: ["a": "Invoice copy"])
+expect(best.count == 1 && best[0].stats.runs == 3 && abs(best[0].stats.savedSeconds - 15) < 0.01, "job totals")
+let letter = FamilyStory.shared.letter(record: again.record, week: again.summary(days: 7, referenceDate: now), jobNames: ["a": "Invoice copy"])
+expect(letter.contains("\"Invoice copy\": 3 runs, 15s saved") && letter.contains("in 13 runs") && letter.hasSuffix("Loop"), letter)
+again.reset()
+expect(again.record.postcards.isEmpty && again.record.jobs.isEmpty)
+
+// 5. Celebration fanfare WAV synthesis sanity check
 let wav = CelebrationAudio.makeFanfareWav()
 expect(wav.count > 44000, "fanfare WAV has PCM payload")
 expect(String(data: wav.prefix(4), encoding: .ascii) == "RIFF")

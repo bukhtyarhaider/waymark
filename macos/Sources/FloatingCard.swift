@@ -1,6 +1,9 @@
 import Cocoa
 
 extension AppController {
+  static let loopSize = CGSize(width: 160, height: 160)
+  static let miniLoopSize = CGSize(width: 76, height: 76)
+
   func setupOverlay() {
     let frame = NSScreen.screens.first?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
     let overlay = FloatingPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -19,19 +22,21 @@ extension AppController {
     overlayWin.orderFrontRegardless()
   }
 
-  private func makeLabel(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .white) -> NSTextField {
-    let lbl = NSTextField(labelWithString: text)
-    lbl.font = NSFont.systemFont(ofSize: size, weight: weight)
+  private func makeLabel(_ text: String, _ font: NSFont, _ color: NSColor = Look.text, lines: Int = 1) -> NSTextField {
+    let lbl = lines == 1 ? NSTextField(labelWithString: text) : NSTextField(wrappingLabelWithString: text)
+    lbl.font = font
     lbl.textColor = color
-    lbl.lineBreakMode = .byTruncatingTail
-    lbl.translatesAutoresizingMaskIntoConstraints = false
+    lbl.isSelectable = false
+    lbl.maximumNumberOfLines = lines
+    lbl.lineBreakMode = lines == 1 ? .byTruncatingTail : .byWordWrapping
+    lbl.cell?.truncatesLastVisibleLine = true
     return lbl
   }
 
   func setupPanel() {
     let vis = NSScreen.screens.first?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
     let w: CGFloat = 362
-    let h: CGFloat = 338
+    let h: CGFloat = 406
     let rect = NSRect(x: vis.maxX - w - 24, y: vis.minY + 24, width: w, height: h)
 
     panel = FloatingPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -44,6 +49,7 @@ extension AppController {
     panel.backgroundColor = .clear
     panel.hasShadow = true
     panel.becomesKeyOnlyIfNeeded = true
+    panel.appearance = NSAppearance(named: .darkAqua)
 
     let root = NSView(frame: NSRect(origin: .zero, size: rect.size))
     root.wantsLayer = true
@@ -54,15 +60,16 @@ extension AppController {
     func surface(_ size: NSSize, radius: CGFloat) -> NSView {
       let view = NSView(frame: NSRect(origin: .zero, size: size))
       view.wantsLayer = true
-      view.layer?.backgroundColor = colBg.cgColor
+      view.layer?.backgroundColor = Look.matPattern.cgColor
       view.layer?.cornerRadius = radius
+      view.layer?.masksToBounds = true
       view.layer?.borderWidth = 1
-      view.layer?.borderColor = NSColor(white: 1, alpha: 0.16).cgColor
+      view.layer?.borderColor = Look.line.cgColor
       root.addSubview(view)
       return view
     }
-    expandedBox = surface(rect.size, radius: 20)
-    miniBox = surface(NSSize(width: 238, height: 46), radius: 23)
+    expandedBox = surface(rect.size, radius: 26)
+    miniBox = surface(NSSize(width: 256, height: 48), radius: 24)
     miniBox.isHidden = true
 
     func place(_ view: NSView, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat, in parent: NSView? = nil) {
@@ -73,92 +80,135 @@ extension AppController {
     }
     func button(_ title: String, _ action: Selector, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat,
                 _ height: CGFloat = 28, size: CGFloat = 12, quiet: Bool = false) -> CardButton {
-      let b = CardButton(title: title, target: self, action: action, fontSize: size, weight: .semibold)
-      b.setStyle(bg: quiet ? .clear : colBtn, fg: quiet ? colMuted : .white)
+      let b = CardButton(title: title, target: self, action: action, fontSize: size, weight: quiet ? .medium : .semibold)
+      b.setStyle(bg: quiet ? .clear : colBtn, fg: quiet ? colMuted : Look.text)
+      b.layer?.cornerRadius = height / 2
       place(b, x, y, width, height)
       return b
     }
-    let icon = NSImageView(image: NSApp.applicationIconImage)
-    place(icon, 12, 10, 30, 30)
-    place(makeLabel("Waymark", size: 15, weight: .bold), 46, 15, 79, 21)
-    statusDot = NSView()
-    statusDot.wantsLayer = true
-    statusDot.layer?.cornerRadius = 4
-    place(statusDot, 130, 21, 8, 8)
-    statusLabel = makeLabel("", size: 11, weight: .semibold)
-    place(statusLabel, 144, 17, 122, 17)
-    let about = button("i", #selector(onAbout), 268, 11, 22, quiet: true)
-    about.toolTip = "About Waymark"
-    about.setAccessibilityLabel("About Waymark")
-    let minimize = button("−", #selector(onToggleCollapse), 294, 11, 26, size: 16, quiet: true)
+    func box(_ color: NSColor, radius: CGFloat, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) -> NSView {
+      let view = NSView()
+      view.wantsLayer = true
+      view.layer?.backgroundColor = color.cgColor
+      view.layer?.cornerRadius = radius
+      place(view, x, y, width, height)
+      return view
+    }
+
+    // Loop leans on the top left corner of the card. His name and what he says stand beside him.
+    place(makeLabel("Loop", Look.dots(27), Look.teal), 142, 11, 84, 32)
+    let about = button("i", #selector(onAbout), 262, 12, 26, 26, quiet: true)
+    about.toolTip = "About Loop and Waymark"
+    about.setAccessibilityLabel("About Loop and Waymark")
+    earsBtn = button("", #selector(onEarsMenu), 234, 12, 26, 26, quiet: true)
+    earsBtn.image = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: nil)
+    earsBtn.imagePosition = .imageOnly
+    paintEars()
+    let minimize = button("−", #selector(onToggleCollapse), 290, 12, 26, 26, size: 16, quiet: true)
     minimize.toolTip = "Compact mode"
     minimize.setAccessibilityLabel("Compact mode")
-    let quit = button("×", #selector(onQuit), 324, 11, 26, size: 16, quiet: true)
+    let quit = button("×", #selector(onQuit), 320, 12, 26, 26, size: 16, quiet: true)
     quit.toolTip = "Quit Waymark v\(WAYMARK_VERSION)"
     quit.setAccessibilityLabel("Quit Waymark")
+    statusDot = box(Look.teal, radius: 4, 144, 50, 8, 8)
+    statusLabel = makeLabel("", Look.font(11.5, .semibold))
+    place(statusLabel, 156, 45, 192, 17)
 
-    let inset = NSView()
-    inset.wantsLayer = true
-    inset.layer?.backgroundColor = NSColor(white: 1, alpha: 0.05).cgColor
-    inset.layer?.cornerRadius = 13
-    place(inset, 14, 49, 334, 95)
-    profileBtn = button("Unsaved ▾", #selector(onOpenProfileMenu), 24, 57, 163, 29, size: 13)
-    libraryBtn = button("Library", #selector(onLibrary), 193, 57, 73, 29)
-    libraryBtn.setStyle(fg: NSColor(srgbRed: 0.60, green: 0.79, blue: 1, alpha: 1))
-    areasBtn = button("Areas", #selector(onReviewClickAreas), 272, 57, 66, 29)
-    areasBtn.toolTip = "Review click areas for the current take"
-    feedLabel = makeLabel("", size: 11.5, weight: .medium, color: NSColor(white: 0.87, alpha: 1))
-    feedLabel.maximumNumberOfLines = 2
-    feedLabel.cell?.wraps = true
-    place(feedLabel, 27, 94, 308, 39)
-    subLabel = makeLabel("", size: 11.5, weight: .medium, color: colMuted)
-    place(subLabel, 17, 151, 330, 18)
-    runBtn = button("Start", #selector(onRunOrPause), 14, 177, 144, 38, size: 14)
-    stopBtn = button("Stop", #selector(onStop), 166, 177, 70, 38, size: 13)
-    recBtn = button("Record", #selector(onToggleRecord), 244, 177, 104, 38, size: 13)
-    permBtn = button("Grant access", #selector(onOpenSettings), 14, 177, 144, 38, size: 13)
-    permBtn.setStyle(bg: colCobalt)
-    place(makeLabel("Repeat", size: 11.5, weight: .medium, color: colMuted), 15, 232, 44, 18)
-    let minus = button("−", #selector(onRepMinus), 60, 226, 26, 29, size: 15)
+    bubble = box(Look.up, radius: 15, 140, 68, 208, 72)
+    bubble.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner] // the square corner points at Loop
+    lineLabel = makeLabel("", Look.font(13, .semibold))
+    place(lineLabel, 10, 9, 190, 18, in: bubble)
+    subLabel = makeLabel("", Look.font(11.5), Look.hex("#c3d0d0"), lines: 2)
+    place(subLabel, 10, 28, 190, 34, in: bubble)
+
+    // The clipboard: the job in hand.
+    _ = box(Look.card, radius: 18, 12, 150, 338, 96)
+    profileBtn = button("Unsaved job ▾", #selector(onOpenProfileMenu), 22, 159, 170, 29, size: 13)
+    libraryBtn = button("Jobs", #selector(onLibrary), 198, 159, 66, 29)
+    libraryBtn.toolTip = "Every job Loop knows"
+    areasBtn = button("Areas", #selector(onReviewClickAreas), 270, 159, 70, 29)
+    areasBtn.toolTip = "Where Loop may click"
+    feedLabel = makeLabel("", Look.font(11.5), Look.hex("#d4dddc"), lines: 2)
+    place(feedLabel, 26, 196, 312, 34)
+    progressTrack = box(Look.up, radius: 2, 28, 236, 306, 4)
+    progressFill = NSView(frame: CGRect(x: 0, y: 0, width: 0, height: 4))
+    progressFill.wantsLayer = true
+    progressFill.layer?.backgroundColor = Look.teal.cgColor
+    progressFill.layer?.cornerRadius = 2
+    progressTrack.addSubview(progressFill)
+
+    runBtn = button("Start", #selector(onRunOrPause), 12, 256, 150, 40, size: 14)
+    stopBtn = button("Stop", #selector(onStop), 170, 256, 70, 40, size: 13)
+    recBtn = button("Record", #selector(onToggleRecord), 248, 256, 102, 40, size: 13)
+    permBtn = button("Hand over keys", #selector(onOpenSettings), 12, 256, 150, 40, size: 13)
+    permBtn.setStyle(bg: Look.teal, fg: Look.ink)
+    place(makeLabel("Rounds", Look.font(11.5, .medium), colMuted), 18, 311, 46, 18)
+    let minus = button("−", #selector(onRepMinus), 64, 305, 28, 28, size: 15)
     minus.setAccessibilityLabel("Decrease repeat count")
     repeatField = NSTextField(string: String(repeatCount))
     repeatField.delegate = self
     repeatField.formatter = RepeatFormatter()
     repeatField.alignment = .center
-    repeatField.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
-    repeatField.appearance = NSAppearance(named: .darkAqua)
+    repeatField.font = Look.font(13, .semibold)
+    repeatField.textColor = Look.text
+    repeatField.isBezeled = false
+    repeatField.drawsBackground = false
+    repeatField.focusRingType = .none
     repeatField.setAccessibilityLabel("Repeat count")
-    repeatField.toolTip = "Type a repeat count from 1 to 500"
-    place(repeatField, 86, 230, 34, 21)
-    let plus = button("+", #selector(onRepPlus), 120, 226, 26, 29, size: 15)
+    repeatField.toolTip = "Type how many rounds, from 1 to 500"
+    place(repeatField, 93, 310, 34, 18)
+    let plus = button("+", #selector(onRepPlus), 128, 305, 28, 28, size: 15)
     plus.setAccessibilityLabel("Increase repeat count")
-    styleBtn = button("Style", #selector(onCycleStyle), 152, 226, 93, 29, size: 11.5)
-    styleBtn.toolTip = "Cycle through Smarter, Learned, Explore and Rigid"
-    speedBtn = button("Speed", #selector(onSpeedMenu), 251, 226, 97, 29, size: 11.5)
+    styleBtn = button("Style", #selector(onCycleStyle), 164, 305, 88, 28, size: 11.5)
+    styleBtn.toolTip = "How the hand moves: Smarter, Learned, Explore or Rigid"
+    speedBtn = button("Speed", #selector(onSpeedMenu), 258, 305, 92, 28, size: 11.5)
     speedBtn.toolTip = "Pointer speed for playback and Test. Clicks, waits and drags keep their timing."
-    timeSavedBtn = button("★ Saved 0s · Next 1m (0%)", #selector(onOpenTimeSaved), 14, 263, 334, 28, size: 11.5)
-    timeSavedBtn.setStyle(bg: NSColor(white: 1, alpha: 0.06), fg: NSColor(srgbRed: 0.99, green: 0.84, blue: 0.35, alpha: 1.0))
-    timeSavedBtn.setAccessibilityLabel("Time saved and milestones")
-    let rule = NSBox()
-    rule.boxType = .separator
-    place(rule, 15, 299, 332, 1)
-    testBtn = button("Test", #selector(onTest), 10, 304, 53, quiet: true)
-    linesBtn = button("Lines: On", #selector(onToggleLines), 64, 304, 78, quiet: true)
-    clearBtn = button("Clear", #selector(onClearLines), 144, 304, 55, quiet: true)
+    timeSavedBtn = button("Saved 0s", #selector(onOpenTimeSaved), 12, 341, 236, 28, size: 11.5)
+    timeSavedBtn.setStyle(bg: Look.card)
+    timeSavedBtn.dims = false
+    timeSavedBtn.setAccessibilityLabel("Time sheet")
+    mailBtn = button("Home", #selector(onOpenFamilyWall), 254, 341, 96, 28, size: 11.5)
+    testBtn = button("Test", #selector(onTest), 10, 373, 53, 26, quiet: true)
+    linesBtn = button("Lines: On", #selector(onToggleLines), 64, 373, 78, 26, quiet: true)
+    clearBtn = button("Clear", #selector(onClearLines), 144, 373, 55, 26, quiet: true)
     clearBtn.toolTip = "Clear on-screen trails"
-    loadBtn = button("Import", #selector(onImportFlow), 203, 304, 66, quiet: true)
-    saveProfileBtn = button("Save as", #selector(onSaveProfilePrompt), 271, 304, 78, quiet: true)
-    idleControls = [minus, plus, styleBtn, speedBtn, libraryBtn, loadBtn, about, timeSavedBtn]
+    loadBtn = button("Import", #selector(onImportFlow), 203, 373, 66, 26, quiet: true)
+    saveProfileBtn = button("Save as", #selector(onSaveProfilePrompt), 271, 373, 78, 26, quiet: true)
+    idleControls = [minus, plus, styleBtn, speedBtn, libraryBtn, loadBtn, about, mailBtn, earsBtn]
 
-    miniBtn = CardButton(title: "Waymark", target: self, action: #selector(onToggleCollapse), fontSize: 12, weight: .semibold)
+    miniBtn = CardButton(title: "Loop", target: self, action: #selector(onToggleCollapse), fontSize: 12, weight: .semibold)
     miniBtn.setStyle(bg: .clear)
+    miniBtn.layer?.cornerRadius = 16
     miniBtn.draggable = true
     miniBtn.toolTip = "Drag to move · Click to expand"
-    place(miniBtn, 9, 7, 180, 32, in: miniBox)
+    place(miniBtn, 62, 8, 146, 32, in: miniBox)
     miniPlayBtn = CardButton(title: "▶", target: self, action: #selector(onRunOrPause))
     miniPlayBtn.layer?.cornerRadius = 17
-    place(miniPlayBtn, 197, 6, 34, 34, in: miniBox)
+    place(miniPlayBtn, 215, 7, 34, 34, in: miniBox)
+
+    // His own small window lets him stick out over the edge. Clicks pass through him while he works.
+    loopWindow = NSPanel(contentRect: NSRect(origin: .zero, size: Self.loopSize), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    loopWindow.isOpaque = false
+    loopWindow.backgroundColor = .clear
+    loopWindow.hasShadow = false
+    loopWindow.level = panel.level
+    loopWindow.hidesOnDeactivate = false
+    loopWindow.collectionBehavior = panel.collectionBehavior
+    loopView = LoopView(frame: NSRect(origin: .zero, size: Self.loopSize))
+    loopView.autoresizingMask = [.width, .height]
+    loopView.onPoke = { [weak self] in self?.pokeLoop() }
+    loopWindow.contentView?.addSubview(loopView)
+    panel.companion = loopWindow
+    seatLoop()
     panel.orderFrontRegardless()
+  }
+
+  /// Puts Loop on the corner of the card, or at the head of the compact bar.
+  func seatLoop() {
+    let size = collapsed ? Self.miniLoopSize : Self.loopSize
+    let top = collapsed ? 13.0 : 44.0
+    loopWindow.setFrame(NSRect(x: panel.frame.minX - (collapsed ? 6 : 8), y: panel.frame.maxY + top - size.height,
+                               width: size.width, height: size.height), display: true)
   }
 
   func panelRectInCG() -> CGRect {

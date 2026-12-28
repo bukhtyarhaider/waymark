@@ -1,0 +1,71 @@
+{
+  "loop": {
+    "name": "Loop",
+    "role": "Runs Waymark",
+    "color": "#39c6c2",
+    "story": [
+      "I grew up at Zoop & Co. My brothers make films there, all fifteen stages of them, in one very loud house.",
+      "I was the one doing the same thing over and over in the corner. It turned out to be a talent, so I moved out and opened Waymark. One desk, one cursor, one clipboard."
+    ],
+    "lines": {
+      "ready": ["Ready when you are.", "Clipboard's clean. Let's go.", "Same again?", "Say the word."],
+      "empty": ["Show me once.", "Got a boring job for me?"],
+      "access": ["I need the keys."],
+      "recording": ["Watching. Do it your way.", "Taking notes."],
+      "running": ["On it. Hands off the mouse.", "I've got this one.", "Round and round.", "Go stretch. I'm busy."],
+      "paused": ["Holding my place."],
+      "testing": ["Warming up the wrist."],
+      "done": ["Done. Next?", "All yours again.", "That's the lot."],
+      "stuck": ["That's not where I left it.", "Something moved."],
+      "stopped": ["You have the wheel."],
+      "mail": ["Mail from home!"],
+      "ears": ["I'm all ears.", "Hold the key, I'll listen."],
+      "listening": ["I'm listening.", "Go on.", "Tell me."],
+      "writing": ["Writing it down."],
+      "unheard": ["I didn't catch that.", "Say that again?"],
+      "poke": ["Hey. I'm working here.", "Yes, it's real felt.", "You have a mouse for that? So do I."],
+      "homesick": [
+        "Sift would love how tidy this desk is.",
+        "It's quiet. Stitch used to hum.",
+        "I keep a second chair. For nobody in particular.",
+        "Doc and Red would be arguing by now. I'd pay to hear it.",
+        "Zoop would have found the window already.",
+        "I don't miss them. I just know what time they eat.",
+        "Some days I click twice so it sounds like company.",
+        "Quill says I should write more. Quill says that to everyone."
+      ]
+    }
+  },
+  "crew": [
+    {"id": "zoop", "name": "Zoop", "role": "Research Scout", "color": "#ff8160", "metric": "runs", "at": 1,
+     "postcard": "First job done and you didn't call? I found out on my own. I find everything. Proud of you, little loop."},
+    {"id": "sift", "name": "Sift", "role": "Archivist", "color": "#6fd1ae", "metric": "steps", "at": 100,
+     "postcard": "One hundred steps, all in order. I stamped your file. It's the tidiest one I have."},
+    {"id": "quill", "name": "Quill", "role": "Writer", "color": "#e5b23c", "metric": "saved", "at": 300,
+     "postcard": "Five minutes saved. That's a whole paragraph. Write home sometime, even a bad draft."},
+    {"id": "docred", "name": "Doc & Red", "role": "Editing Twins", "color": "#7db8ef", "metric": "runs", "at": 10,
+     "postcard": "Doc: Ten runs, clean work. Red: He spelled Waymark wrong on the door. Doc: He did not."},
+    {"id": "gavel", "name": "Gavel", "role": "Referee", "color": "#e9e4d8", "metric": "steps", "at": 500,
+     "postcard": "Five hundred steps. I checked the rulebook. Missing your brother is allowed."},
+    {"id": "hush", "name": "Hush", "role": "Narrator", "color": "#a98fd6", "metric": "saved", "at": 1800,
+     "postcard": "Half an hour saved. It's quieter since you left. I thought I would like that."},
+    {"id": "snip", "name": "Snip", "role": "Audio Chopper", "color": "#ff8a34", "metric": "runs", "at": 50,
+     "postcard": "Fifty runs! I still cut your sandwich in half by habit. It's in the fridge."},
+    {"id": "grid", "name": "Grid", "role": "Storyboarder", "color": "#74cfc6", "metric": "saved", "at": 7200,
+     "postcard": "Two hours saved. I drew it in little boxes. In the last one you come over for dinner."},
+    {"id": "snap", "name": "Snap", "role": "Photo Scout", "color": "#5b8cff", "metric": "steps", "at": 2500,
+     "postcard": "Found a photo of all of us. You're the blurry one, running back to do it again."},
+    {"id": "doodle", "name": "Doodle", "role": "Dreamer", "color": "#d970cf", "metric": "saved", "at": 18000,
+     "postcard": "Five hours! I painted your new place. I've never seen it, so it has a slide."},
+    {"id": "vector", "name": "Vector", "role": "Designer", "color": "#b6f23c", "metric": "runs", "at": 100,
+     "postcard": "100. Good number. Good shape. I kept your chair lined up with the others."},
+    {"id": "reel", "name": "Reel", "role": "Clip Hunter", "color": "#dcae4b", "metric": "saved", "at": 43200,
+     "postcard": "Twelve hours saved. That's a lot of film. I'd watch it. You'd be in every shot, doing the same thing."},
+    {"id": "deck", "name": "Deck", "role": "Curator", "color": "#a7c59a", "metric": "steps", "at": 10000,
+     "postcard": "Ten thousand steps. I went through them all and kept the best one. It's the first. It's above my desk."},
+    {"id": "stitch", "name": "Stitch", "role": "Assembler", "color": "#ec7a55", "metric": "runs", "at": 500,
+     "postcard": "Five hundred runs. I made you a blanket. One seam is crooked, so you'll know it's from me."},
+    {"id": "patch", "name": "Patch", "role": "Closer & Mechanic", "color": "#5fb37c", "metric": "saved", "at": 172800,
+     "postcard": "Two whole days saved and nothing broke. Our front door still sticks. Push hard when you come home."}
+  ]
+}

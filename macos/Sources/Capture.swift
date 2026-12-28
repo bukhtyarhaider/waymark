@@ -97,7 +97,7 @@ extension AppController {
       if now - lastPostedTime < 0.035 && distCG(loc, lastPostedPt) < 22.0 { return }
       // Any physical hand movement (> 26pt) or click outside our panel immediately stops replay
       if distCG(loc, lastPostedPt) > 26.0 || (type == .leftMouseDown && !panelRectInCG().contains(loc)) {
-        stopPlayback(message: "Stopped immediately — mouse moved")
+        stopPlayback(message: "You moved the mouse, so I let go.")
       }
       return
     }
@@ -124,7 +124,7 @@ extension AppController {
     guard now - lastHotkeyTime > 0.20 else { return }
     if keyCode == 53 { // Escape
       lastHotkeyTime = now
-      stopPlayback(message: "Stopped with Escape")
+      stopPlayback(message: "Stopped with Escape.")
     } else if keyCode == 100 && (mode == .replaying || mode == .paused) { // F8
       lastHotkeyTime = now
       onRunOrPause()

@@ -15,27 +15,27 @@ struct Milestone: Equatable, Identifiable {
       thresholdSeconds: 60,
       badge: "1m",
       shortLabel: "1 Minute",
-      title: "First Minute Saved!",
-      subtitle: "You reclaimed your first minute of manual desktop work.",
-      voiceLine: "Waymark milestone unlocked! You just saved your first minute of manual work. Great start!"
+      title: "First minute saved",
+      subtitle: "My first one on my own.",
+      voiceLine: "That's one minute saved. My first one on my own. Somebody tell Zoop."
     ),
     Milestone(
       id: "first_hour",
       thresholdSeconds: 3600,
       badge: "1h",
       shortLabel: "1 Hour",
-      title: "First Hour Saved!",
-      subtitle: "One full hour of repetitive clicking and typing reclaimed.",
-      voiceLine: "Congratulations! Waymark has officially saved you one full hour of repetitive work!"
+      title: "First hour saved",
+      subtitle: "An hour you never had to click.",
+      voiceLine: "One whole hour saved. I'd call home about it, but I'm on the clock."
     ),
     Milestone(
       id: "first_day",
       thresholdSeconds: 86400,
       badge: "24h",
       shortLabel: "24 Hours",
-      title: "First Full Day Saved!",
-      subtitle: "24 hours of manual work reclaimed — an entire day back!",
-      voiceLine: "Incredible achievement! You have saved twenty-four full hours with Waymark. An entire day reclaimed!"
+      title: "A whole day saved",
+      subtitle: "Go outside. I'll hold the cursor.",
+      voiceLine: "Twenty-four hours. I saved you a whole day. Go outside. I'll hold the cursor."
     )
   ]
 
@@ -79,10 +79,14 @@ struct TimeSavedRecord: Codable, Equatable {
   var unlockedMilestones: [String: String] = [:]
   var daily: [String: TimeSavedBucket] = [:]
   var sessions: [TimeSavedSession] = []
+  var jobs: [String: TimeSavedBucket] = [:]   // by saved job id
+  var postcards: [String: String] = [:]       // brother id: day it arrived
+  var postcardsRead: [String] = []
 
   enum CodingKeys: String, CodingKey {
     case schema, version, totalSavedSeconds, totalWorkSeconds, totalRuns, totalSteps
     case celebrationVoice, celebrationOverlay, unlockedMilestones, daily, sessions
+    case jobs, postcards, postcardsRead
   }
 
   init() {}
@@ -100,6 +104,17 @@ struct TimeSavedRecord: Codable, Equatable {
     unlockedMilestones = (try? c.decode([String: String].self, forKey: .unlockedMilestones)) ?? [:]
     daily = (try? c.decode([String: TimeSavedBucket].self, forKey: .daily)) ?? [:]
     sessions = (try? c.decode([TimeSavedSession].self, forKey: .sessions)) ?? []
+    jobs = (try? c.decode([String: TimeSavedBucket].self, forKey: .jobs)) ?? [:]
+    postcards = (try? c.decode([String: String].self, forKey: .postcards)) ?? [:]
+    postcardsRead = (try? c.decode([String].self, forKey: .postcardsRead)) ?? []
+  }
+
+  var unreadPostcards: Int { postcards.keys.filter { !postcardsRead.contains($0) }.count }
+
+  /// Saved jobs by time saved, best first. Jobs that were deleted since are left out.
+  func topJobs(names: [String: String]) -> [(id: String, name: String, stats: TimeSavedBucket)] {
+    jobs.compactMap { id, stats in names[id].map { (id: id, name: $0, stats: stats) } }
+      .sorted { ($0.stats.savedSeconds, $1.name) > ($1.stats.savedSeconds, $0.name) }
   }
 
   private static func finite(_ v: Double) -> Double { v.isFinite ? v : 0 }
@@ -165,17 +180,28 @@ enum TimeSavedEstimator {
 
   static func estimateRunHumanSeconds(steps: [RecordedClick], repeats: Int = 1) -> Double {
     guard !steps.isEmpty, repeats > 0 else { return 0 }
+    // Every round takes the same base time. Only the reset and the fatigue grow, so count the steps once.
+    let base = steps.indices.reduce(0.0) { $0 + estimateStepHumanSeconds(steps: steps, index: $1, rep: 1) }
     var total = 0.0
-    for rep in 1...repeats {
-      for idx in steps.indices {
-        total += estimateStepHumanSeconds(steps: steps, index: idx, rep: rep)
-      }
+    for round in 0..<repeats {
+      let reset: Double = round > 0 ? repResetOverheadSeconds : 0
+      let fatigue: Double = 1 + min(0.15, Double(round) * 0.015)
+      total += (base + reset) * fatigue
     }
     return total
   }
 }
 
 enum TimeSavedFormatter {
+  /// The local day of a stored UTC time. Windows writes fractions of a second, so read only up to the seconds.
+  static func day(_ stamp: String) -> String {
+    guard let date = ISO8601DateFormatter().date(from: stamp.prefix(19) + "Z") else { return String(stamp.prefix(10)) }
+    let local = DateFormatter()
+    local.locale = Locale(identifier: "en_US_POSIX")
+    local.dateFormat = "yyyy-MM-dd"
+    return local.string(from: date)
+  }
+
   static func format(_ seconds: Double, compact: Bool = false) -> String {
     let total = max(0, Int(seconds.rounded()))
     if total < 60 {
@@ -266,11 +292,26 @@ final class TimeSavedStore {
         newlyUnlocked.append(m)
       }
     }
+    deliverPostcards(at: date, saving: false)
     save()
     return newlyUnlocked
   }
 
-  func appendSession(profileName: String, reps: Int, steps: Int, workSeconds: Double, savedSeconds: Double, at date: Date = Date()) {
+  /// Puts every card that has been earned in the mailbox, also those from before there was one.
+  func deliverPostcards(at date: Date = Date(), saving: Bool = true) {
+    let due = FamilyStory.shared.crew.filter { record.postcards[$0.id] == nil && $0.value(in: record) >= $0.at }
+    guard !due.isEmpty else { return }
+    for brother in due { record.postcards[brother.id] = iso.string(from: date) }
+    if saving { save() }
+  }
+
+  func markPostcardRead(_ id: String) {
+    guard record.postcards[id] != nil, !record.postcardsRead.contains(id) else { return }
+    record.postcardsRead.append(id)
+    save()
+  }
+
+  func appendSession(profileName: String, jobID: String? = nil, reps: Int, steps: Int, workSeconds: Double, savedSeconds: Double, at date: Date = Date()) {
     guard steps > 0 else { return }
     let entry = TimeSavedSession(
       finishedAt: iso.string(from: date),
@@ -283,6 +324,14 @@ final class TimeSavedStore {
     record.sessions.insert(entry, at: 0)
     if record.sessions.count > maxSessions {
       record.sessions = Array(record.sessions.prefix(maxSessions))
+    }
+    if let id = jobID {
+      var job = record.jobs[id] ?? TimeSavedBucket()
+      job.savedSeconds += entry.savedSeconds
+      job.workSeconds += entry.workSeconds
+      job.runs += entry.reps
+      job.steps += entry.steps
+      record.jobs[id] = job
     }
     save()
   }

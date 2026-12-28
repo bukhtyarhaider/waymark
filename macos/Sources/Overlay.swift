@@ -12,7 +12,7 @@ final class OverlayView: NSView {
   var showLines: Bool = true
   var ghostTrails: [([CGPoint], NSColor)] = []
   var activePoints: [CGPoint] = []
-  var activeColor: NSColor = NSColor(srgbRed: 0.11, green: 0.31, blue: 0.85, alpha: 0.94)
+  var activeColor: NSColor = Look.deepTeal
   var activeDashed: Bool = false
   var clickMarkers: [(CGPoint, Int, NSColor)] = []
   var clipBadges: [(CGPoint, String, NSColor)] = []
@@ -32,7 +32,7 @@ final class OverlayView: NSView {
   var ripples: [RippleItem] = []
   var cursorPt: CGPoint? = nil
   var cursorPressing: Bool = false
-  var cursorColor: NSColor = NSColor(srgbRed: 0.11, green: 0.31, blue: 0.85, alpha: 1.0)
+  var cursorColor: NSColor = Look.deepTeal
 
   override func resetCursorRects() {
     if isPickingArea { addCursorRect(bounds, cursor: .crosshair) }
@@ -92,7 +92,7 @@ final class OverlayView: NSView {
     }
     for box in boxes {
       let selected = box.index == reviewIndex
-      let color: NSColor = selected ? .systemBlue : .systemTeal
+      let color: NSColor = selected ? Look.deepTeal : Look.hex("#5b7f81")
       ctx.setFillColor(color.withAlphaComponent(selected ? 0.08 : 0.03).cgColor)
       ctx.fill(box.rect)
       ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.95).cgColor)
@@ -111,7 +111,7 @@ final class OverlayView: NSView {
         let label = "  \(Int(box.rect.width)) × \(Int(box.rect.height))  " as NSString
         label.draw(at: CGPoint(x: min(box.rect.minX, bounds.maxX - 110), y: max(0, box.rect.minY - 21)),
                    withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold),
-                                    .foregroundColor: NSColor.white, .backgroundColor: NSColor.systemBlue])
+                                    .foregroundColor: NSColor.white, .backgroundColor: Look.deepTeal])
       }
     }
   }
@@ -154,7 +154,7 @@ final class OverlayView: NSView {
     if !reviewPins.isEmpty {
       for pin in reviewPins {
         if pin.selected && selectionRect != nil { continue }
-        let color = pin.selected ? NSColor.systemBlue : NSColor(white: 0.15, alpha: 0.85)
+        let color = pin.selected ? Look.deepTeal : NSColor(white: 0.15, alpha: 0.85)
         let r: CGFloat = pin.selected ? 7 : 3
         let dot = CGRect(x: pin.point.x - r, y: pin.point.y - r, width: r * 2, height: r * 2)
         for halo in [true, false] {
@@ -279,15 +279,16 @@ final class OverlayView: NSView {
       arrow.addLine(to: CGPoint(x: 14.8, y: 13.0))
       arrow.closeSubpath()
 
-      ctx.setShadow(offset: CGSize(width: 0, height: 2), blur: 6, color: NSColor(white: 0, alpha: 0.35).cgColor)
+      // The glass cursor Loop carries: pale and glowing, with the run's colour around it.
+      ctx.setShadow(offset: .zero, blur: 9, color: Look.hex("#5fe3f2", 0.95).cgColor)
       ctx.addPath(arrow)
-      ctx.setFillColor(cursorColor.cgColor)
-      ctx.fillPath()
+      ctx.setStrokeColor(cursorColor.cgColor)
+      ctx.setLineWidth(3.4)
+      ctx.strokePath()
       ctx.setShadow(offset: .zero, blur: 0, color: nil)
       ctx.addPath(arrow)
-      ctx.setStrokeColor(NSColor.white.cgColor)
-      ctx.setLineWidth(2.2)
-      ctx.strokePath()
+      ctx.setFillColor(Look.glow.cgColor)
+      ctx.fillPath()
       ctx.restoreGState()
     }
   }

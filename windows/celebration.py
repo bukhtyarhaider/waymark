@@ -1,4 +1,4 @@
-"""Click-through confetti celebration overlay, fanfare + voice audio, and Time Saved UI for Windows."""
+"""Click-through confetti celebration overlay, fanfare and voice for Windows."""
 from collections import deque
 import ctypes
 import io
@@ -11,32 +11,19 @@ import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import messagebox
 import wave
 
 try:
-    from time_saved import (
-        MILESTONES,
-        estimate_run_human_seconds,
-        format_duration,
-    )
+    import look
+    from family import CREW
+    from time_saved import format_duration
 except ImportError:
-    from windows.time_saved import (
-        MILESTONES,
-        estimate_run_human_seconds,
-        format_duration,
-    )
+    from windows import look
+    from windows.family import CREW
+    from windows.time_saved import format_duration
 
 CELEBRATION_CHROMA = "#01FF01"
-CONFETTI_COLORS = (
-    "#FACC15",  # Gold
-    "#3B82F6",  # Cobalt
-    "#10B981",  # Emerald
-    "#F43F5E",  # Coral
-    "#A855F7",  # Violet
-    "#EC4899",  # Pink
-    "#06B6D4",  # Cyan
-)
+CONFETTI_COLORS = (look.TEAL, look.GLOW, look.HOME, *(brother["color"] for brother in CREW))
 
 
 def make_fanfare_wav(sample_rate: int = 44100) -> bytes:
@@ -258,7 +245,9 @@ class CelebrationOverlay:
             self.active = False
             return
 
-        self._spawn_pieces()
+        self.pieces = []
+        if look.wants_motion():
+            self._spawn_pieces()
         self.started_at = time.perf_counter()
         self.last_tick = self.started_at
         self._tick()
@@ -311,38 +300,22 @@ class CelebrationOverlay:
             return
         enter = min(1.0, elapsed / 0.36)
         ease_out = 1.0 - (1.0 - enter) ** 3
-        bw = min(476, self.width - 40)
-        bh = 94
-        x0 = (self.width - bw) * 0.5
-        y0 = 56.0 - (1.0 - ease_out) * 34.0
-        x1, y1 = x0 + bw, y0 + bh
-
-        # Crisp floating banner card (chroma-key safe, no alpha halos)
-        c.create_rectangle(x0, y0, x1, y1, fill="#0F172A", outline="#F59E0B", width=3)
-        mx, my = x0 + 46, (y0 + y1) * 0.5
-        c.create_oval(mx - 26, my - 26, mx + 26, my + 26, fill="#451A03", outline="#FACC15", width=2)
-        c.create_text(mx, my, text=self.milestone.badge, fill="#FDE047", font=("TkDefaultFont", 12, "bold"))
-
-        tx = x0 + 88
-        c.create_text(tx, y0 + 20, anchor="w", text="WAYMARK MILESTONE UNLOCKED",
-                      fill="#FCD34D", font=("TkDefaultFont", 8, "bold"))
-        c.create_text(tx, y0 + 44, anchor="w", text=self.milestone.title,
-                      fill="#FFFFFF", font=("TkDefaultFont", 14, "bold"))
-        c.create_text(tx, y0 + 70, anchor="w",
-                      text=f"{self.milestone.subtitle}  ·  Saved: {self.total_saved_text}",
-                      fill="#CBD5E1", font=("TkDefaultFont", 9))
+        px = look.px
+        bw, bh = px(500), px(112)
+        x0 = round((self.width - bw) * 0.5)
+        y0 = round(px(74) - (1.0 - ease_out) * px(34))
+        # Colour-keyed windows have no soft edges, so the card and Loop get hard ones.
+        c.create_image(x0, y0, anchor="nw", image=look.rounded(bw, bh, px(28), look.MAT, look.TEAL, px(2), hard=True))
+        hop = abs(math.sin(elapsed * 5.2)) * px(7) if look.wants_motion() else 0
+        c.create_image(x0 + px(2), y0 - px(38) - hop, anchor="nw", image=look.picture("loop/cheer", 172, cut=look.MAT))
+        tx = x0 + px(176)
+        for top, text, color, face in ((16, self.milestone.title, look.TEXT, look.font(19, "bold")),
+                                       (43, self.milestone.subtitle, look.SOFT, look.font(12.5)),
+                                       (64, self.total_saved_text, look.TEAL, look.font(26, "dots"))):
+            c.create_text(tx, y0 + px(top), anchor="nw", text=text, fill=color, font=face)
 
 
 class TimeSavedMixin:
-    def _time_saved_badge_text(self):
-        rec = self.time_saved.record
-        saved = format_duration(rec["totalSavedSeconds"], compact=True)
-        nxt = self.time_saved.next_milestone()
-        if nxt is not None:
-            pct = int(round(nxt["progress"] * 100))
-            return f"★ Saved {saved} · Next {nxt['milestone'].badge} ({pct}%)"
-        return f"★ Saved {saved} · All milestones unlocked"
-
     def _trigger_celebration(self, milestone, force_overlay: bool = False, silent: bool = False):
         rec = self.time_saved.record
         self.celebration.celebrate(
@@ -352,218 +325,3 @@ class TimeSavedMixin:
             overlay_enabled=True if force_overlay else rec.get("celebrationOverlay", True),
             silent=silent,
         )
-
-    def on_time_saved(self):
-        if self.state["mode"] != "idle":
-            return
-        win = tk.Toplevel(self.root)
-        win.title(f"Waymark {self.app_version} · Time Saved & Milestones")
-        win.geometry("620x560")
-        win.resizable(False, False)
-        win.configure(bg="#0F172A")
-        win.attributes("-topmost", True)
-        win.transient(self.root)
-        win.grab_set()
-
-        body = tk.Frame(win, bg="#0F172A", padx=16, pady=14)
-        body.pack(fill="both", expand=True)
-
-        # Hero summary card
-        hero = tk.Frame(body, bg="#1E293B", highlightbackground="#334155", highlightthickness=1, padx=14, pady=12)
-        hero.pack(fill="x")
-        hero_left = tk.Frame(hero, bg="#1E293B")
-        hero_left.pack(side="left", fill="x", expand=True)
-        tk.Label(hero_left, text="TOTAL MANUAL TIME SAVED", bg="#1E293B", fg="#94A3B8",
-                 font=("TkDefaultFont", 8, "bold")).pack(anchor="w")
-        hero_total = tk.Label(hero_left, text="0s", bg="#1E293B", fg="#FDE047",
-                              font=("TkDefaultFont", 22, "bold"))
-        hero_total.pack(anchor="w")
-        hero_detail = tk.Label(hero_left, text="", bg="#1E293B", fg="#CBD5E1", font=("TkDefaultFont", 9))
-        hero_detail.pack(anchor="w")
-
-        hero_right = tk.Frame(hero, bg="#1E293B")
-        hero_right.pack(side="right")
-        hero_runs = tk.Label(hero_right, text="", bg="#1E293B", fg="#F8FAFC", font=("TkDefaultFont", 10, "bold"))
-        hero_runs.pack(anchor="e")
-        hero_steps = tk.Label(hero_right, text="", bg="#1E293B", fg="#94A3B8", font=("TkDefaultFont", 8))
-        hero_steps.pack(anchor="e")
-
-        # Period breakdown cards
-        periods_frame = tk.Frame(body, bg="#0F172A")
-        periods_frame.pack(fill="x", pady=(10, 0))
-        period_widgets = {}
-        for col, (key, title) in enumerate((("today", "Today"), ("week", "Last 7 Days"),
-                                            ("month", "Last 30 Days"), ("all", "All Time"))):
-            card = tk.Frame(periods_frame, bg="#1E293B", highlightbackground="#334155", highlightthickness=1, padx=10, pady=8)
-            card.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else 6, 0))
-            periods_frame.columnconfigure(col, weight=1)
-            tk.Label(card, text=title, bg="#1E293B", fg="#94A3B8", font=("TkDefaultFont", 8)).pack(anchor="w")
-            val = tk.Label(card, text="0s", bg="#1E293B", fg="#FFFFFF", font=("TkDefaultFont", 12, "bold"))
-            val.pack(anchor="w")
-            sub = tk.Label(card, text="Worked 0s", bg="#1E293B", fg="#94A3B8", font=("TkDefaultFont", 8))
-            sub.pack(anchor="w")
-            period_widgets[key] = (val, sub)
-
-        # Loaded flow estimate strip
-        estimate_lbl = tk.Label(body, text="", bg="#172554", fg="#BFDBFE", font=("TkDefaultFont", 8),
-                                anchor="w", padx=10, pady=5)
-        estimate_lbl.pack(fill="x", pady=(10, 0))
-
-        # Milestones header & cards
-        ms_header = tk.Frame(body, bg="#0F172A")
-        ms_header.pack(fill="x", pady=(10, 4))
-        tk.Label(ms_header, text="Milestones", bg="#0F172A", fg="#FFFFFF",
-                 font=("TkDefaultFont", 10, "bold")).pack(side="left")
-
-        def preview_celebration():
-            progress = self.time_saved.milestone_progress()
-            unlocked = [p["milestone"] for p in progress if p["isUnlocked"]]
-            target = unlocked[-1] if unlocked else MILESTONES[0]
-            self._trigger_celebration(target, force_overlay=True)
-
-        tk.Button(ms_header, text="Preview celebration", command=preview_celebration,
-                  bg="#1F2937", fg="#FDE047", relief="flat", padx=8, pady=2,
-                  font=("TkDefaultFont", 8, "bold")).pack(side="right")
-
-        ms_frame = tk.Frame(body, bg="#0F172A")
-        ms_frame.pack(fill="x")
-        ms_cards = {}
-        for col, m in enumerate(MILESTONES):
-            card = tk.Frame(ms_frame, bg="#1E293B", highlightbackground="#334155", highlightthickness=1, padx=10, pady=8)
-            card.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else 8, 0))
-            ms_frame.columnconfigure(col, weight=1)
-            top = tk.Frame(card, bg="#1E293B")
-            top.pack(fill="x")
-            badge = tk.Label(top, text=m.badge, bg="#334155", fg="#E2E8F0",
-                             font=("TkDefaultFont", 9, "bold"), padx=6, pady=1)
-            badge.pack(side="left")
-            pct_lbl = tk.Label(top, text="0%", bg="#1E293B", fg="#94A3B8", font=("TkDefaultFont", 8))
-            pct_lbl.pack(side="right")
-            replay_btn = tk.Button(top, text="Replay", command=lambda target=m: self._trigger_celebration(target, force_overlay=True),
-                                   bg="#451A03", fg="#FDE047", relief="flat", padx=6, pady=0, font=("TkDefaultFont", 8))
-            tk.Label(card, text=m.short_label, bg="#1E293B", fg="#FFFFFF",
-                     font=("TkDefaultFont", 9, "bold")).pack(anchor="w", pady=(5, 3))
-            bar = tk.Canvas(card, height=7, bg="#334155", highlightthickness=0)
-            bar.pack(fill="x")
-            status = tk.Label(card, text="", bg="#1E293B", fg="#94A3B8", font=("TkDefaultFont", 8))
-            status.pack(anchor="w", pady=(4, 0))
-            ms_cards[m.id] = (card, badge, pct_lbl, replay_btn, bar, status)
-
-        # Recent activity
-        tk.Label(body, text="Recent Runs", bg="#0F172A", fg="#FFFFFF",
-                 font=("TkDefaultFont", 10, "bold")).pack(anchor="w", pady=(10, 4))
-        sessions_list = tk.Listbox(body, height=6, bg="#1E293B", fg="#E2E8F0",
-                                   selectbackground="#334155", relief="flat",
-                                   highlightthickness=1, highlightbackground="#334155",
-                                   font=("TkDefaultFont", 8))
-        sessions_list.pack(fill="both", expand=True)
-
-        # Footer toggles & actions
-        footer = tk.Frame(body, bg="#0F172A")
-        footer.pack(fill="x", pady=(10, 0))
-        voice_var = tk.BooleanVar(win, value=self.time_saved.record.get("celebrationVoice", True))
-        overlay_var = tk.BooleanVar(win, value=self.time_saved.record.get("celebrationOverlay", True))
-        tk.Checkbutton(
-            footer, text="Voice & chime", variable=voice_var,
-            command=lambda: self.time_saved.set_celebration_voice(voice_var.get()),
-            bg="#0F172A", fg="#CBD5E1", selectcolor="#1E293B", activebackground="#0F172A",
-            activeforeground="#FFFFFF", font=("TkDefaultFont", 8),
-        ).pack(side="left")
-        tk.Checkbutton(
-            footer, text="Confetti overlay", variable=overlay_var,
-            command=lambda: self.time_saved.set_celebration_overlay(overlay_var.get()),
-            bg="#0F172A", fg="#CBD5E1", selectcolor="#1E293B", activebackground="#0F172A",
-            activeforeground="#FFFFFF", font=("TkDefaultFont", 8),
-        ).pack(side="left", padx=(8, 0))
-
-        def reset_stats():
-            if messagebox.askyesno(
-                "Reset time-saved history",
-                "Clear saved time totals, daily history, recent runs, and unlocked milestones on this PC?",
-                parent=win,
-            ):
-                self.time_saved.reset()
-                refresh()
-                self._apply_ui()
-
-        tk.Button(footer, text="Close", command=win.destroy, bg="#1D4ED8", fg="#FFFFFF",
-                  relief="flat", padx=12, pady=4, font=("TkDefaultFont", 8, "bold")).pack(side="right")
-        reset_btn = tk.Button(footer, text="Reset stats…", command=reset_stats, bg="#1F2937", fg="#FCA5A5",
-                              relief="flat", padx=10, pady=4, font=("TkDefaultFont", 8))
-        reset_btn.pack(side="right", padx=(0, 8))
-
-        def refresh():
-            rec = self.time_saved.record
-            saved = rec["totalSavedSeconds"]
-            worked = rec["totalWorkSeconds"]
-            hero_total.config(text=format_duration(saved))
-            if worked >= 0.5 and saved > 0:
-                pace = f"{saved / worked:.2f}× vs manual pace"
-            else:
-                pace = "Run a workflow to measure pace"
-            hero_detail.config(text=f"Waymark worked {format_duration(worked)}  ·  {pace}")
-            runs = rec["totalRuns"]
-            steps = rec["totalSteps"]
-            hero_runs.config(text=f"{runs} {'run' if runs == 1 else 'runs'}")
-            hero_steps.config(text=f"{steps} {'step' if steps == 1 else 'steps'} automated")
-
-            summaries = {
-                "today": self.time_saved.summary(days=1),
-                "week": self.time_saved.summary(days=7),
-                "month": self.time_saved.summary(days=30),
-                "all": self.time_saved.summary(days=None),
-            }
-            for key, (val_lbl, sub_lbl) in period_widgets.items():
-                b = summaries[key]
-                val_lbl.config(text=format_duration(b["savedSeconds"], compact=True))
-                sub_lbl.config(text=f"Worked {format_duration(b['workSeconds'], compact=True)}")
-
-            if self.take and self.take.get("clicks"):
-                one = estimate_run_human_seconds(self.take["clicks"], 1)
-                total_est = estimate_run_human_seconds(self.take["clicks"], self.repeat_count)
-                estimate_lbl.config(
-                    text=f"Loaded flow: ~{format_duration(one)}/run  ·  {self.repeat_count}× saves ~{format_duration(total_est)} of manual effort"
-                )
-            else:
-                estimate_lbl.config(text="Record or load a flow to see estimated manual time saved per run.")
-
-            win.update_idletasks()
-            for item in self.time_saved.milestone_progress():
-                m = item["milestone"]
-                card, badge, pct_lbl, replay_btn, bar, status = ms_cards[m.id]
-                unlocked = item["isUnlocked"]
-                card.config(highlightbackground="#F59E0B" if unlocked else "#334155")
-                badge.config(bg="#451A03" if unlocked else "#334155",
-                             fg="#FDE047" if unlocked else "#E2E8F0")
-                if unlocked:
-                    pct_lbl.pack_forget()
-                    if not replay_btn.winfo_manager():
-                        replay_btn.pack(side="right")
-                    status.config(text="Unlocked!", fg="#FCD34D")
-                else:
-                    replay_btn.pack_forget()
-                    if not pct_lbl.winfo_manager():
-                        pct_lbl.pack(side="right")
-                    pct_lbl.config(text=f"{int(round(item['progress'] * 100))}%")
-                    status.config(text=f"{format_duration(item['remainingSeconds'], compact=True)} to go", fg="#94A3B8")
-                bar.delete("all")
-                bw = max(120, bar.winfo_width())
-                fill_w = max(4, int(bw * item["progress"])) if item["progress"] > 0 else 0
-                if fill_w > 0:
-                    bar.create_rectangle(0, 0, fill_w, 7, fill="#F59E0B" if unlocked else "#3B82F6", outline="")
-
-            sessions_list.delete(0, "end")
-            if not rec["sessions"]:
-                sessions_list.insert("end", "  Complete a replay run to record time saved (Test mode does not count).")
-            else:
-                for s in rec["sessions"]:
-                    rep_str = f"{s['reps']}× · " if s["reps"] > 0 else ""
-                    sessions_list.insert(
-                        "end",
-                        f"  {s['profileName']}   ·   {rep_str}{s['steps']} steps   ·   worked {format_duration(s['workSeconds'])}   →   +{format_duration(s['savedSeconds'])} saved",
-                    )
-
-            reset_btn.config(state="normal" if (steps > 0 or saved > 0) else "disabled")
-
-        win.bind("<Escape>", lambda _e: win.destroy())
-        refresh()

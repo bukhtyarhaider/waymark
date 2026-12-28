@@ -74,7 +74,7 @@ extension AppController {
     mode = .idle
     guard recClicks.contains(where: { $0.isRecordedInput }), let lastClick = recClicks.last else {
       onClearLines()
-      updateUI(customSub: "No clicks or shortcuts captured · try Record again")
+      updateUI(customSub: "No clicks or shortcuts reached me. Try Record again.")
       return
     }
     var trimmed = recPoints.filter { $0.t <= lastClick.t + 160.0 }
@@ -102,7 +102,7 @@ extension AppController {
     )
     take = newTake
     activeProfileId = nil
-    activeProfileName = "Unsaved"
+    activeProfileName = "Unsaved job"
     UserDefaults.standard.removeObject(forKey: "waymark.activeProfileId")
     let enc = JSONEncoder()
     enc.outputFormatting = [.prettyPrinted]
@@ -112,7 +112,7 @@ extension AppController {
     let clipCount = clicks.filter { !$0.isClick }.count
     let clickCount = clicks.filter { $0.isClick }.count
     let summary = clipCount > 0 ? "\(clickCount) clicks, \(clipCount) copy/paste" : "\(clickCount) clicks"
-    updateUI(customSub: "Recorded \(summary) · save as profile or press Start")
+    updateUI(customSub: "I wrote down \(summary).")
     promptSaveProfile(defaultName: "\(recAppName) · \(clicks.count) steps")
   }
 }

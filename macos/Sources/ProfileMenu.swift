@@ -4,10 +4,10 @@ extension AppController {
   @objc func onOpenProfileMenu() {
     guard mode == .idle else { return }
     reloadSavedProfiles()
-    let menu = NSMenu(title: "Profiles")
+    let menu = NSMenu(title: "Jobs")
     menu.autoenablesItems = false
     if savedProfiles.isEmpty {
-      let emptyItem = NSMenuItem(title: "No saved profiles yet", action: nil, keyEquivalent: "")
+      let emptyItem = NSMenuItem(title: "No saved jobs yet", action: nil, keyEquivalent: "")
       emptyItem.isEnabled = false
       menu.addItem(emptyItem)
     } else {
@@ -47,17 +47,20 @@ extension AppController {
     }
 
     menu.addItem(NSMenuItem.separator())
-    let importFlow = NSMenuItem(title: "Import flow…", action: #selector(onImportFlow), keyEquivalent: "")
+    let importFlow = NSMenuItem(title: "Import job…", action: #selector(onImportFlow), keyEquivalent: "")
     importFlow.target = self
     menu.addItem(importFlow)
-    let exportFlow = NSMenuItem(title: "Export flow…", action: #selector(onExportFlow), keyEquivalent: "")
+    let exportFlow = NSMenuItem(title: "Export job…", action: #selector(onExportFlow), keyEquivalent: "")
     exportFlow.target = self
     exportFlow.isEnabled = take?.hasRecordedInput == true
     menu.addItem(exportFlow)
-    let timeSaved = NSMenuItem(title: "Time Saved & Milestones…", action: #selector(onOpenTimeSaved), keyEquivalent: "")
+    let timeSaved = NSMenuItem(title: "Time sheet…", action: #selector(onOpenTimeSaved), keyEquivalent: "")
     timeSaved.target = self
     menu.addItem(timeSaved)
-    let about = NSMenuItem(title: "About Waymark…", action: #selector(onAbout), keyEquivalent: "")
+    let wall = NSMenuItem(title: "Family wall…", action: #selector(onOpenFamilyWall), keyEquivalent: "")
+    wall.target = self
+    menu.addItem(wall)
+    let about = NSMenuItem(title: "About Loop and Waymark…", action: #selector(onAbout), keyEquivalent: "")
     about.target = self
     menu.addItem(about)
 
@@ -78,8 +81,8 @@ extension AppController {
     activeProfileName = p.name
     UserDefaults.standard.set(p.id, forKey: "waymark.activeProfileId")
     do { try writeSavedJSON(p.take, to: takeURL) }
-    catch { updateUI(customSub: "Profile loaded. Could not update the recent take."); return }
-    updateUI(customSub: "Loaded '\(p.name)' (\(p.take.clicks.count) steps)")
+    catch { updateUI(customSub: "Loaded, but I could not update the recent take."); return }
+    updateUI(customSub: nil)
   }
 
   @objc func onSaveProfilePrompt() {
@@ -91,20 +94,20 @@ extension AppController {
     guard let currentTake = take else { return }
     NSApp.activate(ignoringOtherApps: true)
     let alert = NSAlert()
-    alert.messageText = "Save as a new profile"
-    alert.informativeText = "Name this workflow. You can review its click areas after saving. Existing profiles stay unchanged."
+    alert.messageText = "What do we call this job?"
+    alert.informativeText = "I keep it under this name. After saving you can check where I may click."
     alert.addButton(withTitle: "Save")
     alert.addButton(withTitle: "Skip")
 
     let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
     input.placeholderString = "e.g. Copy Invoice to Sheet"
-    input.stringValue = defaultName ?? "Profile \(savedProfiles.count + 1)"
+    input.stringValue = defaultName ?? "Job \(savedProfiles.count + 1)"
     alert.accessoryView = input
     alert.window.initialFirstResponder = input
 
     if alert.runModal() == .alertFirstButtonReturn {
       let rawName = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-      let finalName = rawName.isEmpty ? "Profile \(savedProfiles.count + 1)" : rawName
+      let finalName = rawName.isEmpty ? "Job \(savedProfiles.count + 1)" : rawName
       let id = UUID().uuidString.lowercased()
       let profile = SavedProfile(
         id: id,
@@ -118,14 +121,14 @@ extension AppController {
         try FileManager.default.createDirectory(at: profilesDir, withIntermediateDirectories: true)
         try writeSavedJSON(profile, to: fileURL)
       } catch {
-        updateUI(customSub: "Could not save the profile. Your current take is still loaded.")
+        updateUI(customSub: "I could not save it. The recording is still loaded.")
         return
       }
       reloadSavedProfiles()
       activeProfileId = id
       activeProfileName = finalName
       UserDefaults.standard.set(id, forKey: "waymark.activeProfileId")
-      updateUI(customSub: "Saved profile '\(finalName)'")
+      updateUI(customSub: "Saved as '\(finalName)'.")
       onReviewClickAreas()
     }
   }
@@ -139,8 +142,8 @@ extension AppController {
     let confirm = NSAlert()
     confirm.messageText = "Move “" + found.profile.name + "” to Trash?"
     confirm.informativeText = id == activeProfileId ?
-      "The recording will stay on the card as an unsaved take." :
-      "Your current workflow will stay on the card. You can restore this profile from Trash."
+      "The recording stays loaded, unsaved." :
+      "The loaded job stays. You can put this one back from the Trash."
     confirm.addButton(withTitle: "Cancel")
     confirm.addButton(withTitle: "Move to Trash").hasDestructiveAction = true
     confirm.beginSheetModal(for: window) { [weak self] response in
@@ -151,7 +154,7 @@ extension AppController {
         try FileManager.default.trashItem(at: found.url, resultingItemURL: nil)
       } catch {
         let alert = NSAlert()
-        alert.messageText = "Could not move this profile to Trash."
+        alert.messageText = "Could not move this job to the Trash."
         alert.informativeText = error.localizedDescription
         alert.beginSheetModal(for: window)
         return
@@ -159,10 +162,10 @@ extension AppController {
       self.reloadSavedProfiles()
       if self.activeProfileId == id {
         self.activeProfileId = nil
-        self.activeProfileName = "Unsaved"
+        self.activeProfileName = "Unsaved job"
         UserDefaults.standard.removeObject(forKey: "waymark.activeProfileId")
       }
-      self.updateUI(customSub: "Profile moved to Trash")
+      self.updateUI(customSub: "It's in the Trash.")
       refresh()
     }
   }
@@ -179,7 +182,7 @@ extension AppController {
       if let loaded = try? JSONDecoder().decode(DesktopTake.self, from: data), !loaded.clicks.isEmpty {
         take = loaded
         activeProfileId = nil
-        activeProfileName = "Unsaved"
+        activeProfileName = "Unsaved job"
         UserDefaults.standard.removeObject(forKey: "waymark.activeProfileId")
         if !loaded.points.isEmpty {
           model = fitModelFromTake(points: loaded.points, clicks: loaded.clicks, base: model)

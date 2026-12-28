@@ -55,6 +55,86 @@ def input_fixture(folder):
     root.mainloop()
 
 
+def check_dictation(app, folder, target, pump, read):
+    """The real key hook, popup and typing. The microphone and the speech model are stand-ins."""
+    if app.ears is not None or 'dictation' in sys.modules:
+        raise RuntimeError('Dictation was loaded although it is off')
+    import array
+    import dictation
+    from pynput import mouse
+    from native import send_key
+    said = {'text': 'Uh, hello from Loop. کل ملتے ہیں'}
+
+    class Microphone:
+        error = None
+
+        def __init__(self, on_level):
+            on_level(0.8)
+
+        def stop(self):
+            return array.array('h', [900] * dictation.RATE)
+
+    class Engine:
+        process = None
+
+        def wake(self):
+            pass
+
+        def write_down(self, samples, language):
+            return said['text']
+
+        def sleep(self):
+            pass
+
+    def prepare(self):
+        self.engine, self.ready = Engine(), True
+        self.calls.put(self._arm)
+
+    def clean():
+        (folder / 'reset').touch()
+        pump(0.2)
+        activate(target['hwnd'])
+        app.mouse_ctrl.position = target['destination']
+        app.mouse_ctrl.click(mouse.Button.left)
+        pump(0.2)
+
+    def expect(text, what):
+        deadline = time.monotonic() + 5
+        while read('result.json')['text'] != text and time.monotonic() < deadline:
+            pump(0.05)
+        if read('result.json')['text'] != text:
+            raise RuntimeError(f"{what}: {read('result.json')['text']!r} instead of {text!r}")
+
+    dictation.Microphone, dictation.Dictation._prepare = Microphone, prepare
+    send_tagged = dictation.WAYMARK_INPUT_TAG
+    try:
+        app.start_ears()
+        pump(0.6)
+        if app.ears.listener is None or not app.ears.listener.is_alive():
+            raise RuntimeError('The dictation key hook did not start')
+        dictation.WAYMARK_INPUT_TAG = -1  # let the hook take our own test keys for real ones
+        clean()
+        send_key(dictation.GRAVE, True)
+        pump(0.6)
+        if app.ears.popup is None or app.ears.popup.moment != 'listening':
+            raise RuntimeError('Loop did not come up to listen')
+        if foreground_window() != target['hwnd']:
+            raise RuntimeError('The dictation popup took the focus')
+        send_key(dictation.GRAVE, False)
+        expect('Hello from Loop. کل ملتے ہیں', 'Dictated text')
+        pump(1.8)
+        if app.ears.popup.moment is not None:
+            raise RuntimeError('Loop did not leave after writing')
+        dictation.WAYMARK_INPUT_TAG = send_tagged
+    finally:
+        dictation.WAYMARK_INPUT_TAG = send_tagged
+        app.stop_ears()
+    if app.ears is not None:
+        raise RuntimeError('Dictation did not switch off')
+    clean()
+    print('Dictation key, popup, typing and switch checks passed', flush=True)
+
+
 def run(app):
     os.environ["WAYMARK_SILENT"] = "1"
     from pynput import keyboard, mouse
@@ -79,6 +159,9 @@ def run(app):
     field.insert(0, "1")
     if not app.overlay.enabled:
         raise RuntimeError('Windows click-through overlay is unavailable')
+    import look
+    if not look.font(12, 'dots')[0].startswith('Doto'):
+        raise RuntimeError('The dotted font did not load')
     app.on_save_profile = lambda: None
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
@@ -93,7 +176,7 @@ def run(app):
 
             def read(name):
                 path = folder / name
-                return json.loads(path.read_text()) if path.exists() else None
+                return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
             deadline = time.monotonic() + 10
             while not (folder / 'ready.json').exists():
@@ -149,7 +232,7 @@ def run(app):
             marked_step = app.take['clicks'][0]
             marked_step['markedArea'] = {'selection': dict(x=marked_step['x'] - 8,
                 y=marked_step['y'] - 6, width=16, height=12)}
-            for command in [app.on_library, app.on_steps, app.on_time_saved, app.on_about]:
+            for command in [app.on_library, app.on_steps, app.on_time_saved, app.on_family_wall, app.on_welcome, app.on_about]:
                 command()
                 app.root.update()
                 for widget in app.root.winfo_children():
@@ -244,13 +327,17 @@ def run(app):
                 raise RuntimeError(f'Time saved was not recorded during replay: {app.time_saved.record}')
             if not app.time_saved.record['sessions']:
                 raise RuntimeError('Time saved session history was empty after replay')
+            if 'zoop' not in app.time_saved.record['postcards']:
+                raise RuntimeError(f'The first run brought no postcard: {app.time_saved.record}')
             from time_saved import MILESTONES
             app._trigger_celebration(MILESTONES[0], force_overlay=True, silent=True)
-            pump(0.1)
-            if not app.celebration.active:
+            # Look before pumping: on a slow PC one update() can last as long as the whole animation.
+            if not app.celebration.active or app.celebration.canvas is None:
                 raise RuntimeError('Celebration overlay did not start')
+            pump(0.1)
             app.celebration.stop()
             print('Smart movement, speed persistence, jitter tolerance, time saved and celebration checks passed', flush=True)
+            check_dictation(app, folder, target, pump, read)
             app.profiles.delete(profile['id'])
             print('Windows native record/copy/paste/replay and Library/Areas checks passed', flush=True)
         finally:

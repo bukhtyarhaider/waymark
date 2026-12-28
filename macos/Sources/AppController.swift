@@ -23,20 +23,17 @@ enum ReplayPhase {
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
   let styles = ["smarter", "learned", "explore", "rigid"]
   let styleLabels = ["Smarter", "Learned", "Explore", "Rigid"]
-  let palette: [NSColor] = [
-    NSColor(srgbRed: 0.11, green: 0.31, blue: 0.85, alpha: 1.0),
-    NSColor(srgbRed: 0.01, green: 0.52, blue: 0.78, alpha: 1.0),
-    NSColor(srgbRed: 0.05, green: 0.58, blue: 0.53, alpha: 1.0),
-    NSColor(srgbRed: 0.31, green: 0.27, blue: 0.90, alpha: 1.0)
-  ]
-  let colBg = NSColor(srgbRed: 0.067, green: 0.085, blue: 0.125, alpha: 0.99)
-  let colBtn = NSColor(srgbRed: 0.125, green: 0.165, blue: 0.235, alpha: 1.0)
-  let colCobalt = NSColor(srgbRed: 0.19, green: 0.38, blue: 0.93, alpha: 1.0)
-  let colAmber = NSColor(srgbRed: 0.706, green: 0.325, blue: 0.035, alpha: 1.0)
-  let colRed = NSColor(srgbRed: 0.863, green: 0.149, blue: 0.149, alpha: 1.0)
-  let colMuted = NSColor(srgbRed: 0.62, green: 0.66, blue: 0.72, alpha: 1.0)
+  // Trails cross other people's windows, so they are the deep versions of Loop's teal.
+  let palette: [NSColor] = [Look.deepTeal, Look.hex("#0a7f9c"), Look.hex("#167a63"), Look.hex("#2c6fa6")]
+  let colBtn = Look.up
+  let colCobalt = Look.teal
+  let colAmber = Look.hex("#b5700f")
+  let colRed = Look.hex("#e0483a")
+  let colMuted = Look.mute
 
-  private let dataDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".waymark")
+  // WAYMARK_DATA keeps a trial run away from your own recordings.
+  private let dataDir = ProcessInfo.processInfo.environment["WAYMARK_DATA"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+    ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".waymark")
   var takeURL: URL { dataDir.appendingPathComponent("waymark-take.json") }
   var profileURL: URL { dataDir.appendingPathComponent("waymark-profile.json") }
   var timeSavedURL: URL { dataDir.appendingPathComponent("time-saved.json") }
@@ -53,6 +50,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var miniBtn: CardButton!
   var miniPlayBtn: CardButton!
 
+  var loopWindow: NSPanel!
+  var loopView: LoopView!
+  var bubble: NSView!
+  var lineLabel: NSTextField!
+  var mood = ""
+  var moodSince: CFTimeInterval = 0
+  var loopLine = ""
+  var progressTrack: NSView!
+  var progressFill: NSView!
+  var mailBtn: CardButton!
+  var welcomeWindow: FloatingPanel?
   var statusDot: NSView!
   var statusLabel: NSTextField!
   var subLabel: NSTextField!
@@ -60,10 +68,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var libraryWindow: FloatingPanel?
   var timeSavedWindow: FloatingPanel?
   var timeSavedViewModel: TimeSavedViewModel?
+  let welcomeModel = WelcomeModel()
   var libraryBtn: CardButton!
   var areasBtn: CardButton!
   var timeSavedBtn: CardButton!
   var idleControls: [CardButton] = []
+  var earsBtn: CardButton!
+  var ears: Ears? // only while dictation is on
+  var earsNews = false
   var profileBtn: CardButton!
   var saveProfileBtn: CardButton!
   var runBtn: CardButton!
@@ -88,7 +100,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var take: DesktopTake? = nil
   var savedProfiles: [(url: URL, profile: SavedProfile)] = []
   var activeProfileId: String? = nil
-  var activeProfileName: String = "Unsaved"
+  var activeProfileName: String = "Unsaved job"
   var areaDraft: DesktopTake?
   var areaProfileId: String?
   var areaEdges: [AreaEdge] = []
@@ -161,6 +173,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var pendingRepHumanSeconds: Double = 0
   var pendingRepSteps: Int = 0
   var replayProfileName: String = "Unsaved"
+  var replayProfileId: String?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSApp.setActivationPolicy(.accessory)
@@ -169,7 +182,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     setupOverlay()
     setupPanel()
     refreshPermissionAndTap(prompt: false)
+    timeSavedStore.deliverPostcards()
     updateUI()
+    if !UserDefaults.standard.bool(forKey: "waymark.metLoop") { showWelcome() }
+    if UserDefaults.standard.bool(forKey: Ears.onKey) { startEars() }
 
     // Periodically check Accessibility status and animate fading ripples
     permTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
@@ -179,7 +195,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
       self.refreshPermissionAndTap(prompt: false)
       if prev != self.hasPermission || couldMonitor != self.canMonitorInput {
         self.updateUI()
+        self.welcomeModel.refresh(self)
       }
+      if self.hasPermission { self.ears?.arm() }
+      self.dayDream()
       if !self.overlayView.ripples.isEmpty {
         let now = CACurrentMediaTime()
         self.overlayView.ripples.removeAll { now - $0.born > 0.55 }

@@ -3,7 +3,7 @@ import Cocoa
 extension AppController {
   @objc func onRunOrPause() {
     if mode == .testing {
-      stopPlayback(message: "Stopped")
+      stopPlayback(message: "Stopped by you.")
       return
     }
     if mode == .recording {
@@ -32,11 +32,11 @@ extension AppController {
     refreshPermissionAndTap(prompt: false)
     guard hasPermission && canMonitorInput else { onOpenSettings(); return }
     guard let t = take, !t.clicks.isEmpty else {
-      updateUI(customSub: "Record a task or click Load first")
+      updateUI(customSub: "Record a job or import one first.")
       return
     }
     guard t.hasRecordedInput else {
-      updateUI(customSub: "This take only has clipboard changes · record the clicks again")
+      updateUI(customSub: "This one only has clipboard changes. Record the clicks again.")
       return
     }
     replaySteps = t.clicks
@@ -63,10 +63,10 @@ extension AppController {
       finishRecording()
       return
     }
-    stopPlayback(message: "Stopped")
+    stopPlayback(message: "Stopped by you.")
   }
 
-  func stopPlayback(message: String?) {
+  func stopPlayback(message: String?, mood: String = "stopped") {
     let wasReplay = mode == .replaying || mode == .paused
     runTimer?.invalidate()
     runTimer = nil
@@ -81,7 +81,7 @@ extension AppController {
     }
     if mode == .replaying || mode == .paused || mode == .testing {
       mode = .idle
-      updateUI(customSub: message)
+      updateUI(customSub: message, mood: message == nil ? nil : mood)
     }
   }
 
@@ -94,6 +94,7 @@ extension AppController {
     pendingRepHumanSeconds = 0
     pendingRepSteps = 0
     replayProfileName = activeProfileName
+    replayProfileId = activeProfileId
   }
 
   private func recordCompletedStep(at index: Int) {
@@ -131,6 +132,7 @@ extension AppController {
     if sessionSteps > 0 {
       timeSavedStore.appendSession(
         profileName: replayProfileName,
+        jobID: replayProfileId,
         reps: sessionReps,
         steps: sessionSteps,
         workSeconds: sessionWorkSeconds,
@@ -175,7 +177,7 @@ extension AppController {
     overlayView.cursorColor = activeRunColor
     if withCountdown {
       phase = .countdown(1, CACurrentMediaTime() + 0.65)
-      updateUI(customSub: "Starting run 1/\(repeatCount)… move mouse anytime to stop")
+      updateUI(customSub: "Starting round 1 of \(repeatCount). Move the mouse to stop me.")
     } else {
       startCurrentStep()
     }
@@ -193,7 +195,7 @@ extension AppController {
       } else {
         let total = repeatCount
         let savedStr = TimeSavedFormatter.format(sessionHumanSeconds)
-        stopPlayback(message: "Done — \(total) \(total == 1 ? "run" : "runs") · saved ~\(savedStr)")
+        stopPlayback(message: "\(countLabel(total, "run")) finished. That saved you about \(savedStr).", mood: "done")
       }
       return
     }
@@ -206,11 +208,11 @@ extension AppController {
 
     if step.actionKind == "clipboardWait" {
       guard let baseline = clipboardBaseline else {
-        stopPlayback(message: "Clipboard source is unavailable")
+        stopPlayback(message: "Clipboard source is unavailable", mood: "stuck")
         return
       }
       phase = .waitForClipboard(CACurrentMediaTime() + 5, baseline)
-      updateUI(customSub: "Waiting for the clipboard to change")
+      updateUI(customSub: "Waiting for the clipboard to change.")
       return
     }
 
@@ -264,7 +266,7 @@ extension AppController {
       guard let area = marked.visible(in: bounds, scale: scale),
             let point = MarkedArea.landing(in: area, rigid: isRigid, avoiding: panelRectInCG(),
               allowed: { matchesMarkedApp(step, at: $0) }) else {
-        stopPlayback(message: "Step \(stepIdx + 1) · Uncover the marked area in \(step.appName ?? "the recorded app")")
+        stopPlayback(message: "Step \(stepIdx + 1) · Uncover the marked area in \(step.appName ?? "the recorded app")", mood: "stuck")
         return
       }
       dest = point
@@ -272,18 +274,18 @@ extension AppController {
       targetW = min(area.width, area.height * 2.2)
     } else if step.targetArea != nil && segDragEndPt == nil {
       guard let target = findAXTarget(in: step) else {
-        stopPlayback(message: "Target unavailable or ambiguous · step \(stepIdx + 1)")
+        stopPlayback(message: "Target unavailable or ambiguous · step \(stepIdx + 1)", mood: "stuck")
         return
       }
       let aimArea = target.rect
       let visible = aimArea.intersection(bounds)
       guard !visible.isNull, !visible.isEmpty else {
-        stopPlayback(message: "Target is off the main display · step \(stepIdx + 1)")
+        stopPlayback(message: "Target is off the main display · step \(stepIdx + 1)", mood: "stuck")
         return
       }
       if isRigid {
         guard visible.contains(dest) else {
-          stopPlayback(message: "Target moved from the recorded position · step \(stepIdx + 1)")
+          stopPlayback(message: "Target moved from the recorded position · step \(stepIdx + 1)", mood: "stuck")
           return
         }
       } else {
@@ -460,7 +462,7 @@ extension AppController {
       if now >= until {
         let card = panelRectInCG().insetBy(dx: -2, dy: -2)
         guard !card.contains(segTargetPt), segDragEndPt.map({ !card.contains($0) }) ?? true else {
-          stopPlayback(message: "Move Waymark away from the target and retry.")
+          stopPlayback(message: "This card is on top of the target. Move it and start again.", mood: "stuck")
           return
         }
         if let dragEnd = segDragEndPt {
@@ -477,14 +479,14 @@ extension AppController {
             guard let current = take,
                   marked.visible(in: bounds, scale: current.scale(to: bounds))?.contains(segTargetPt) == true,
                   matchesMarkedApp(step, at: segTargetPt) else {
-              stopPlayback(message: "Step \(stepIdx + 1) · Marked area moved or covered")
+              stopPlayback(message: "Step \(stepIdx + 1) · Marked area moved or covered", mood: "stuck")
               return
             }
           } else if let target = segTargetElement {
             guard let hit = axElement(at: segTargetPt),
                   let hitControl = findAXAncestor(of: hit, matching: isAXReplayControl),
                   CFEqual(hitControl, target) else {
-              stopPlayback(message: "Target moved or is covered · step \(stepIdx + 1)")
+              stopPlayback(message: "Target moved or is covered · step \(stepIdx + 1)", mood: "stuck")
               return
             }
           }
@@ -517,7 +519,7 @@ extension AppController {
         stepIdx += 1
         startCurrentStep()
       } else if now >= until {
-        stopPlayback(message: "Clipboard did not change · replay stopped")
+        stopPlayback(message: "Clipboard did not change · replay stopped", mood: "stuck")
       }
     case .postPause(let until):
       overlayView.cursorPressing = false
