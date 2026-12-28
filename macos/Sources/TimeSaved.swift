@@ -182,7 +182,13 @@ enum TimeSavedEstimator {
     guard !steps.isEmpty, repeats > 0 else { return 0 }
     // Every round takes the same base time. Only the reset and the fatigue grow, so count the steps once.
     let base = steps.indices.reduce(0.0) { $0 + estimateStepHumanSeconds(steps: steps, index: $1, rep: 1) }
-    return (0..<repeats).reduce(0.0) { $0 + (base + ($1 > 0 ? repResetOverheadSeconds : 0)) * (1 + min(0.15, Double($1) * 0.015)) }
+    var total = 0.0
+    for round in 0..<repeats {
+      let reset: Double = round > 0 ? repResetOverheadSeconds : 0
+      let fatigue: Double = 1 + min(0.15, Double(round) * 0.015)
+      total += (base + reset) * fatigue
+    }
+    return total
   }
 }
 
